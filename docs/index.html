@@ -14,6 +14,7 @@
 <meta name="twitter:title" content="olcli | Overleaf CLI">
 <meta name="twitter:description" content="Overleaf CLI: pull, push, sync and compile LaTeX projects from your terminal. Git remote helper, MCP server and TypeScript library.">
 <meta name="twitter:image" content="https://raw.githubusercontent.com/aloth/olcli/main/screenshots/workflow.png">
+<link rel="icon" type="image/svg+xml" href="assets/logo.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
@@ -24,6 +25,7 @@ body{font-family:'Inter',system-ui,sans-serif;background:var(--bg);color:var(--t
 /* Hero */
 .hero{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:60px 24px 40px;position:relative}
 .hero::before{content:'';position:absolute;top:0;left:50%;transform:translateX(-50%);width:800px;height:600px;background:radial-gradient(ellipse,rgba(88,166,255,0.08) 0%,transparent 70%);pointer-events:none}
+.hero-logo{width:64px;height:64px;border-radius:16px;margin-bottom:20px;box-shadow:0 12px 32px rgba(0,0,0,0.45)}
 .hero-badges{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-bottom:28px}
 .hero-badges img{height:22px}
 .hero h1{font-size:clamp(2.5rem,7vw,4.5rem);font-weight:800;line-height:1.05;margin-bottom:20px;letter-spacing:-0.03em}
@@ -151,6 +153,7 @@ footer a{color:var(--muted);text-decoration:none}
 <body>
 
 <section class="hero">
+  <img src="assets/logo.svg" alt="olcli logo" class="hero-logo" width="64" height="64">
   <div class="hero-badges">
     <a href="https://www.npmjs.com/package/@aloth/olcli"><img src="https://img.shields.io/npm/v/@aloth/olcli.svg" alt="npm version"></a>
     <a href="https://www.npmjs.com/package/@aloth/olcli"><img src="https://img.shields.io/npm/dm/@aloth/olcli.svg" alt="npm downloads"></a>

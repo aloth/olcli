@@ -1,4 +1,4 @@
-# olcli: Overleaf CLI
+# <img src="docs/assets/logo.svg" alt="" width="34" align="absmiddle"> olcli: Overleaf CLI
 
 **Work on Overleaf projects from your terminal while your coauthors keep using the Overleaf web editor.** Pull, push, sync, diff and compile LaTeX projects; read and answer review comments; use Overleaf as a git remote; give AI agents an MCP server that asks you before it writes.
 
@@ -249,4 +249,4 @@ If you use olcli in your research, please cite it. GitHub's "Cite this repositor
 
 ## License
 
-MIT © [Alexander Loth](https://alexloth.com)
+MIT © [Alexander Loth](https://alexloth.com). Project name and brand assets: [All Rights Reserved](docs/assets/LICENSE.md).

@@ -1,0 +1,13 @@
+<!-- Copyright (c) 2026 Alexander Loth. All Rights Reserved. See LICENSE.md -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="olcli-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#166534"/>
+      <stop offset="100%" stop-color="#052e16"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#olcli-bg)"/>
+  <path d="M21 18C17 18 16 20 16 23V27C16 29.5 14 31.2 12 32C14 32.8 16 34.5 16 37V41C16 44 17 46 21 46" stroke="#bef264" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M43 18C47 18 48 20 48 23V27C48 29.5 50 31.2 52 32C50 32.8 48 34.5 48 37V41C48 44 47 46 43 46" stroke="#bef264" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M27 25L35 32L27 39" stroke="#ffffff" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
