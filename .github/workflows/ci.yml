@@ -28,12 +28,11 @@ jobs:
       # One failing version should not hide the others.
       fail-fast: false
       matrix:
-        # 20.18.1 is the exact floor declared in engines, not "20": setup-node
-        # would resolve a bare '20' to the newest 20.x, which is not what the
-        # package promises. Testing the newest minor of the floor major is how
-        # the Node 18 claim survived unnoticed until this workflow existed.
+        # 22.0.0 is the exact floor declared in engines, not "22": setup-node
+        # would resolve a bare '22' to the newest 22.x, which is not what the
+        # package promises.
         # 24 is what publish.yml releases with.
-        node-version: ['20.18.1', '24']
+        node-version: ['22.0.0', '24']
 
     steps:
       - uses: actions/checkout@v4

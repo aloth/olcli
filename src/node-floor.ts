@@ -1,7 +1,6 @@
 /**
- * The Node.js version olcli 1.0 will require, and the one-line notice the
- * CLI prints on an older runtime until then. The `engines` field still allows
- * Node 20.18.1; this only gives people a release cycle of warning.
+ * The Node.js version olcli 1.0 requires, and the one-line notice the
+ * CLI prints on an older runtime when a user bypasses the npm `engines` check.
  *
  * Printed only by the `olcli` command, only when both stdout and stderr are a
  * terminal, so scripts, pipes, CI logs, the MCP server (stdio) and the git

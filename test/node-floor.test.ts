@@ -25,9 +25,9 @@ test('no notice when stdout or stderr is not a terminal (pipes, CI, MCP stdio)',
   assert.equal(nodeFloorNotice('20.18.1', { stdout: { isTTY: true }, stderr: {} }), undefined);
 });
 
-test('engines still allows Node 20.18.1 in 0.x, and only the olcli command prints the notice', () => {
+test('engines requires Node 22.0.0 or newer, and only the olcli command prints the notice', () => {
   const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf-8'));
-  assert.equal(pkg.engines.node, '>=20.18.1');
+  assert.equal(pkg.engines.node, '>=22.0.0');
   for (const file of ['mcp.ts', 'mcp-server.ts', 'remote-helper.ts']) {
     assert.doesNotMatch(readFileSync(join(ROOT, 'src', file), 'utf-8'), /node-floor/, file);
   }

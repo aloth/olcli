@@ -20,12 +20,9 @@ Use `npm ci`, not `npm install`. CI fails when `package-lock.json` and
 `package.json` disagree, which is the point: `npm install` would quietly
 rewrite the lockfile and hide the disagreement until someone else hit it.
 
-**Node 20.18.1 or newer.** That exact patch version is the floor, not "Node
-20". `cheerio` pulls in `undici@7.x`, which references `File` as a global;
-Node exposes it from 20 onwards, and every `undici` release in the range
-declares `>=20.18.1` itself. On an older runtime olcli dies before printing
-anything, `--version` included. CI runs 20.18.1 and 24: the floor itself, and
-the version releases are built with.
+**Node 22 or newer.** `olcli` 1.0 requires Node 22.0.0 or newer (including
+built-in WebSocket support used by `olcli auth --browser`). CI runs 22.0.0 and
+24: the exact floor itself, and the version releases are built with.
 
 To run your build as the `olcli` command:
 

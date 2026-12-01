@@ -31,7 +31,7 @@
 
 ```bash
 brew install aloth/tap/olcli      # Homebrew (macOS, Linux)
-npm install -g @aloth/olcli       # npm (any platform, Node 20.18.1 or newer)
+npm install -g @aloth/olcli       # npm (any platform, Node 22 or newer)
 ```
 
 On Linux with Nix: `nix run github:aloth/olcli -- --help`. Without installing: `npx @aloth/olcli list`. For AI agents through AgentSkills: `npx skills add aloth/olcli`.
