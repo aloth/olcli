@@ -20,11 +20,7 @@
 > **If olcli saves you time, please star the repository.** To reference it in a paper, see [Citation](#citation).
 
 <p align="center">
-  <img src="screenshots/demo.gif" alt="olcli demo" width="600">
-</p>
-
-<p align="center">
-  <img src="screenshots/latexdiff.gif" alt="olcli diff --latexdiff --pdf turns a local edit into a marked-up PDF" width="600">
+  <img src="https://aloth.github.io/olcli/assets/readme-preview.png" alt="olcli terminal workflow: auth, pull, diff, push, latexdiff, and comments" width="720">
 </p>
 
 ## Install
@@ -89,6 +85,10 @@ Or per command: `olcli --base-url https://latex.example.org list`. The MCP serve
 - **MCP server** for AI agents; every tool that writes asks you first ([docs/MCP.md](docs/MCP.md))
 - **Forgiving project names:** case-insensitive, unique prefixes, "Did you mean" suggestions
 - **Scriptable:** `--json` on listings, plain output when piped, `NO_COLOR`, exit codes that mean something (`olcli help exit-codes`)
+
+<p align="center">
+  <img src="screenshots/latexdiff.gif" alt="olcli diff --latexdiff --pdf turns a local edit into a marked-up PDF" width="600">
+</p>
 
 ## Use with Claude Code, Codex and Cursor
 
