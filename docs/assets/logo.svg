@@ -1,5 +1,5 @@
-<!-- Copyright (c) 2026 Alexander Loth. All Rights Reserved. See LICENSE.md -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none">
+  <!-- Copyright (c) 2026 Alexander Loth. All Rights Reserved. See LICENSE.md -->
   <defs>
     <linearGradient id="olcli-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#166534"/>

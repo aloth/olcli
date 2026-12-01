@@ -20,9 +20,16 @@ jobs:
       - run: npm ci
       - run: npm run build --if-present
       - run: npm test --if-present
-      - run: npm publish --access public
+      - name: Publish to npm
+        run: |
+          if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
+            npm publish --access public --tag next
+          else
+            npm publish --access public
+          fi
 
   publish-mcp-registry:
+    if: ${{ !contains(github.ref_name, '-') }}
     needs: publish
     runs-on: ubuntu-latest
     env:
@@ -71,6 +78,7 @@ jobs:
           exit 1
 
   bump-homebrew:
+    if: ${{ !contains(github.ref_name, '-') }}
     needs: publish
     runs-on: ubuntu-latest
     steps:
@@ -108,5 +116,6 @@ jobs:
           COMMITTER_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
 
   verify-homebrew:
+    if: ${{ !contains(github.ref_name, '-') }}
     needs: bump-homebrew
     uses: ./.github/workflows/homebrew.yml
