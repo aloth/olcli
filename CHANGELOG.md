@@ -2,11 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
-## [1.0.0-rc.1] - 2026-12-01
+## [1.0.0] - 2026-12-06
 
 ### Changed
 - **Node.js 22 or newer required** - `engines.node` rises from `>=20.18.1` to `>=22.0.0`, matching the support policy in `docs/STABILITY.md`. Node 20 reached end of life on 2026-04-30; Node 22 ships the built-in WebSocket client used by `olcli auth --browser`
-- **1.0 contract freeze (prerelease on `next`)** - command and option names (`docs/CLI-CONVENTIONS.md`), exit statuses (`olcli help exit-codes`), `--json` field names and types, environment variables, the library exports (`docs/LIBRARY.md`), MCP tool names and input schemas, and `overleaf::` git remote URLs are frozen for 1.0 under `docs/STABILITY.md`. Deprecated aliases (`diff --main`, `project rename-bulk --apply`, `whoami`, `check`) remain supported through 1.x. Test this release candidate with `npm i -g @aloth/olcli@next` and report any regressions on GitHub; only fixes land between now and 1.0.0
+- **1.0 stability contract** - command and option names (`docs/CLI-CONVENTIONS.md`), exit statuses (`olcli help exit-codes`), `--json` field names and types, environment variables, the library exports (`docs/LIBRARY.md`), MCP tool names and input schemas, and `overleaf::` git remote URLs are covered by semantic versioning under `docs/STABILITY.md`. Deprecated aliases (`diff --main`, `project rename-bulk --apply`, `whoami`, `check`) remain supported through 1.x
+
+### Added
+- **Project identity and docs polish** - vector project mark (`docs/assets/logo.svg`) with explicit brand license (`docs/assets/LICENSE.md`), MCP Registry icon metadata in `server.json`, landing page mobile layout fixes, and standalone terminal workflow preview in `README.md`
 
 ## [0.19.0] - 2026-11-25
 
