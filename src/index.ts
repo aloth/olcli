@@ -38,6 +38,16 @@ export {
   SuggestionPermissionError,
   type SuggestionPlan,
   type SuggestionOutcome,
+  type DocState,
+  type DocEditInput,
+  type EditDocOptions,
+  type DocEditPlan,
+  type DocEditResult,
+  type PushFileOtOptions,
+  type PushFileOtResult,
+  OtEditConflictError,
+  OtPermissionError,
+  OtUnsupportedFormatError,
   type TrackedChange,
   type ListTrackedChangesOptions,
   type ProjectReview,
@@ -61,6 +71,34 @@ export {
   type TrackedChangeAuthor,
   type ShareJsTextOp
 } from './tracked-changes.js';
+
+// Pure OT text-editing helpers (sharejs-text-ot and history-ot)
+export {
+  DEFAULT_MAX_OT_BATCH_BYTES,
+  computeTextOps,
+  chunkTextOps,
+  planSearchReplace,
+  normalizeLineEndings,
+  isEditableTextBuffer,
+  renderDocEditDiff,
+  offsetToLineColumn,
+  containsNonBmpChars,
+  extractHistoryOtDeletedRanges,
+  extractHistoryOtVisibleContent,
+  applyHistoryOtTextOperation,
+  buildHistoryOtOperations,
+  merge3Way,
+  type MergeConflict,
+  type ThreeWayMergeResult,
+  type HistoryOtTrackingProps,
+  type HistoryOtScanOp,
+  type HistoryOtTextOperation,
+  type HistoryOtTrackedRange,
+  type HistoryOtSnapshot,
+  type SearchReplaceOptions,
+  type SearchReplacePlan,
+  type TextLocation
+} from './ot-edit.js';
 
 // Configuration utilities
 export {

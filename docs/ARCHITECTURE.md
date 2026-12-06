@@ -76,7 +76,9 @@ does not repeat the whole dance for every file.
 | Operation | Request |
 |---|---|
 | Read all files | `GET /project/<id>/download/zip` |
-| Write a file | `POST /project/<id>/upload?folder_id=<id>` (multipart, field `qqfile`) |
+| Write a file (upload) | `POST /project/<id>/upload?folder_id=<id>` (multipart, field `qqfile`) |
+| Create empty text doc | `POST /project/<id>/doc` (JSON `{ parent_folder_id, name }`) |
+| Edit text doc via OT | Socket.IO RPC `applyOtUpdate` `[docId, { doc, op, v, meta? }]` |
 | Delete | `DELETE /project/<id>/{doc,file,folder}/<entityId>` |
 | Rename an entity | `POST /project/<id>/<type>/<entityId>/rename` (JSON `{ name }`) |
 | Move an entity | `POST /project/<id>/<type>/<entityId>/move` (JSON `{ folder_id }`) |
@@ -87,8 +89,20 @@ does not repeat the whole dance for every file.
 **The most important thing to understand about writes:** typing in the Overleaf
 editor sends character-level operations over the collaboration socket — an
 operational transform stream that merges concurrent edits. `uploadFile()` does
-not do that. It posts a whole file to the upload endpoint, exactly as if you
+not do that: it posts a whole file to the upload endpoint, exactly as if you
 had dragged a same-named file into the web UI.
+
+For non-upload text edits, `editDoc()` and `pushFileOt()` (exposed through
+`olcli edit`, `olcli push --ot`, `olcli sync --ot`, `olcli upload --ot`, and the
+MCP `edit_doc` / `push_file(mode: "ot")` tools) instead join the live document
+over Socket.IO, compute minimal OT operations in `src/ot-edit.ts`, and submit
+them via `applyOtUpdate`. Both `sharejs-text-ot` (using `{ p, i | d }` ops and
+`meta.tc` for Tracked Changes) and `history-ot` (using `overleaf-editor-core`
+`{ textOperation: [...] }` scan ops with per-op `tracking` and preserved
+tracked-delete ranges) are supported natively. Missing text documents are
+created via `POST /project/<id>/doc` before populating via OT. Binary files
+(and any unknown future OT format) continue to use `uploadFile()` when fallback
+is enabled.
 
 So a `push` **overwrites**. It does not merge, and it cannot: there is no
 three-way merge to perform, only a file replacing a file. That is why
@@ -128,6 +142,7 @@ should go.
 | `paths.ts` | Remote path normalization; zip-slip containment |
 | `rename-plan.ts` | Plan bulk project renames before applying any |
 | `move-plan.ts` | Plan `rename`/`mv` over the project tree: rename, move, folders to create, and every refusal, before any write |
+| `ot-edit.ts` | Pure ShareJS and `history-ot` (`TextOperation`) diffing, wire-byte-bounded op chunking, conservative 3-way line merge, surgical search-and-replace planning, and text buffer detection |
 | `prompt.ts` | Keystroke handling for the password prompt |
 | `scan.ts` | Walk a local directory, applying ignore rules |
 | `mcp-confirm.ts` | Write-confirmation policy, dialog text, and CLI fallback command for the MCP server |

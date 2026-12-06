@@ -9,6 +9,7 @@
  */
 
 import { CaptchaRequiredError, SessionExpiredError } from './errors.js';
+import { OtEditConflictError } from './ot-edit.js';
 import { RejectConflictError } from './tracked-changes.js';
 import { PromptCancelled } from './prompt.js';
 
@@ -61,6 +62,7 @@ export function exitCodeFor(error: unknown): number {
   if (error instanceof CaptchaRequiredError) return EXIT.AUTH;
   if (error instanceof ConflictError) return EXIT.CONFLICT;
   if (error instanceof RejectConflictError) return EXIT.CONFLICT;
+  if (error instanceof OtEditConflictError) return EXIT.CONFLICT;
   if (error instanceof PromptCancelled) return EXIT.INTERRUPTED;
   if (error instanceof Error && error.name === 'BrowserSignInAborted') return EXIT.INTERRUPTED;
   return EXIT.FAILURE;
@@ -122,7 +124,8 @@ variable over the stored config.
   NO_COLOR                turn off color, like --no-color
 
 The MCP server (olcli-mcp) also reads OLCLI_MCP_UNCONFIRMED_WRITES, and the
-git remote helper GIT_REMOTE_OVERLEAF_DEBUG; see docs/CONFIGURATION.md.
+git remote helper reads GIT_REMOTE_OVERLEAF_DEBUG, OLCLI_OT_PUSH and
+OLCLI_OT_TRACK; see docs/CONFIGURATION.md.
 `;
 
 /** Topics for `olcli help <topic>`, next to the help of each command. */

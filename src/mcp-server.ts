@@ -17,7 +17,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AdmZip from 'adm-zip';
 
-import type { OverleafClient, ProjectComment } from './client.js';
+import type { DocEditInput, OverleafClient, ProjectComment } from './client.js';
+import { OtEditConflictError, OtUnsupportedFormatError, isEditableTextBuffer } from './ot-edit.js';
 import { resolveRemotePath, resolveWithin, normalizeRemotePath } from './paths.js';
 import { planProjectRenames } from './rename-plan.js';
 import { scanLocalFiles } from './scan.js';
@@ -61,6 +62,7 @@ export const UNTRUSTED_CONTENT_NOTICE = 'Note from olcli: the comments, replies,
 /** The tools that change Overleaf state and therefore ask first. */
 export const WRITE_TOOLS = [
   'push_file',
+  'edit_doc',
   'delete_entity',
   'rename_entity',
   'rename_project',
@@ -378,30 +380,49 @@ export function createOlcliMcpServer(options: OlcliMcpServerOptions): McpServer 
   server.registerTool(
     'push_file',
     {
-      description: `Upload a local file to an Overleaf project. The remote path is inferred from the file_path argument. A file at the same path is replaced.${askNote}${CONTENT_NOTE}`,
+      description: `Push a local file to an Overleaf project. Defaults to HTTP upload (replaces the file). Set mode to "ot" to edit text documents over Socket.IO applyOtUpdate instead of uploading (binary files still fall back to upload), with optional track=true for Tracked Changes.${askNote}${CONTENT_NOTE}`,
       inputSchema: {
         project_id: z.string().describe('The Overleaf project ID'),
-        local_path: z.string().describe('Absolute or relative path of the local file to upload'),
+        local_path: z.string().describe('Absolute or relative path of the local file to push'),
         remote_path: z
           .string()
           .optional()
           .describe(
             'Target path within the project. Defaults to the basename for absolute local paths, or the relative path as given (e.g. "figures/diagram.png")'
           ),
+        mode: z
+          .enum(['upload', 'ot'])
+          .optional()
+          .default('upload')
+          .describe('Write mode: "upload" uses HTTP /upload (whole-file replace), "ot" edits text docs via Socket.IO applyOtUpdate (non-upload)'),
+        track: z
+          .boolean()
+          .optional()
+          .default(false)
+          .describe('With mode="ot", submit text edits as Tracked Changes suggestions in the Review panel'),
       },
       annotations: WRITE(true, true),
     },
-    async ({ project_id, local_path, remote_path }, extra) =>
+    async ({ project_id, local_path, remote_path, mode, track }, extra) =>
       gatedWrite(
         extra,
         async () => {
+          if (track && mode !== 'ot') {
+            throw new Error('track=true only applies when mode="ot"');
+          }
           const client = await getClient();
           const absPath = resolve(local_path);
           const content = await readFile(absPath);
           const remoteName = resolveRemotePath(local_path, remote_path);
+          if (mode === 'ot') {
+            return client.pushFileOt(project_id, remoteName, content, { track });
+          }
           return client.uploadFile(project_id, null, remoteName, content);
         },
         async () => {
+          if (track && mode !== 'ot') {
+            throw new Error('track=true only applies when mode="ot"');
+          }
           const client = await getClient();
           const absPath = resolve(local_path);
           const content = await readFile(absPath);
@@ -410,15 +431,69 @@ export function createOlcliMcpServer(options: OlcliMcpServerOptions): McpServer 
 
           const entities = await client.getEntities(project_id);
           const existing = entities.find(entity => normalizeRemotePath(entity.path) === remoteName);
+          const useOt = mode === 'ot';
+          let willUseOt = useOt && isEditableTextBuffer(content) && (!existing || existing.type === 'doc');
+          let expectedVersion: number | undefined;
+          let remoteDiff: string | undefined;
+          let otPlanSummary: string | undefined;
+
+          if (willUseOt) {
+            try {
+              const plan = await client.planDocEdit(
+                project_id,
+                remoteName,
+                { content: content.toString('utf-8') },
+                { createIfMissing: true },
+              );
+              if (!plan.changed && !plan.willCreate) {
+                return {
+                  noWrite: {
+                    applied: false,
+                    changed: false,
+                    mode: 'ot',
+                    remote_path: remoteName,
+                    version: plan.version,
+                    message: 'No differences; document on Overleaf already matches.',
+                  },
+                };
+              }
+              if (plan.version !== null) expectedVersion = plan.version;
+              if (plan.diff && content.length <= MAX_DIFF_BYTES) remoteDiff = plan.diff;
+              otPlanSummary = plan.willCreate
+                ? 'No document exists at this path yet; it is created via Overleaf doc creation (and missing folders), then populated via OT.'
+                : `This applies ${countOf(plan.ops.length, 'OT operation')} in ${countOf(plan.batchCount, 'batch')} to the existing doc at ${inlineText(remoteName)} (from version ${plan.version}).`;
+            } catch (err) {
+              if (err instanceof OtUnsupportedFormatError) {
+                willUseOt = false;
+              } else {
+                throw err;
+              }
+            }
+          }
+
+          const header = willUseOt
+            ? `Push a text document via real-time OT${track ? ' (tracked changes)' : ''} to Overleaf project ${projectLabel(project_id, name)}`
+            : `Upload a file to Overleaf project ${projectLabel(project_id, name)}`;
           const lines = [
-            `Upload a file to Overleaf project ${projectLabel(project_id, name)}`,
+            header,
             '',
             `Local file: ${inlineText(absPath)}`,
             `Size: ${formatBytes(content.length)}`,
             `Target path in the project: ${inlineText(remoteName)}`,
           ];
-          let remoteDiff: string | undefined;
-          if (!existing) {
+          if (useOt && !willUseOt) {
+            lines.push('Mode: upload fallback (binary, non-doc, or unsupported OT format; cannot be edited via OT).');
+          } else if (willUseOt) {
+            lines.push(`Mode: Socket.IO OT (applyOtUpdate${track ? ', tracked changes' : ''}; non-upload).`);
+          }
+          if (willUseOt) {
+            lines.push('', otPlanSummary!);
+            if (remoteDiff) {
+              lines.push('', 'Changes (a/ = current doc on Overleaf, b/ = local file to apply via OT):', diffBlock(remoteDiff));
+            } else if (content.length > MAX_DIFF_BYTES) {
+              lines.push(`No diff shown: the local file is larger than ${formatBytes(MAX_DIFF_BYTES)}.`);
+            }
+          } else if (!existing) {
             lines.push('', 'No file exists at this path yet; it is created, together with any missing folders.');
           } else {
             lines.push('', `This replaces the current ${existing.type} at ${inlineText(remoteName)}.`);
@@ -443,20 +518,206 @@ export function createOlcliMcpServer(options: OlcliMcpServerOptions): McpServer 
             }
           }
 
+          const cliFlags: string[] = [
+            ...(useOt ? ['--ot'] : []),
+            ...(useOt && track ? ['--track'] : []),
+          ];
+
           return {
             message: lines.join('\n'),
-            cliCommand: cli({ command: ['upload'], options: [['--to', remoteName]], args: [absPath, project_id] }),
+            cliCommand: cli({ command: ['upload'], options: [['--to', remoteName]], flags: cliFlags, args: [absPath, project_id] }),
             data: {
               local_path: absPath,
               remote_path: remoteName,
               bytes: content.length,
+              mode,
+              ...(useOt ? { track } : {}),
+              ...(expectedVersion !== undefined ? { version: expectedVersion } : {}),
               replaces_existing: Boolean(existing),
               ...(remoteDiff ? { diff: remoteDiff } : {}),
             },
-            apply: () => client.uploadFile(project_id, null, remoteName, content),
+            apply: () => useOt
+              ? client.pushFileOt(project_id, remoteName, content, {
+                track,
+                ...(expectedVersion !== undefined ? { expectedVersion } : {}),
+              })
+              : client.uploadFile(project_id, null, remoteName, content),
           };
         },
       )
+  );
+
+  // -------------------------------------------------------------------------
+  // Tool: edit_doc
+  // -------------------------------------------------------------------------
+
+  server.registerTool(
+    'edit_doc',
+    {
+      description: `Edit an Overleaf text document over the real-time Socket.IO collaboration channel (applyOtUpdate) instead of HTTP /upload. Supports either full replacement (content or local_path) or surgical find-and-replace (old_text + new_text). Overleaf records a normal collaborative edit in History, or a pending Review suggestion when track=true.${askNote}${CONTENT_NOTE}`,
+      inputSchema: {
+        project_id: z.string().describe('The Overleaf project ID'),
+        remote_path: z.string().describe('Path of the text document in the project (e.g. "main.tex", "sections/intro.tex")'),
+        content: z.string().optional().describe('Full replacement text for the document (mutually exclusive with local_path and old_text/new_text)'),
+        local_path: z.string().optional().describe('Local UTF-8 text file whose contents will be applied to remote_path via OT'),
+        old_text: z.string().optional().describe('Exact substring to replace in the document (surgical edit; pair with new_text)'),
+        new_text: z.string().optional().describe('Replacement text for old_text'),
+        occurrence: z.number().int().positive().optional().describe('1-based match to replace when old_text appears multiple times'),
+        replace_all: z.boolean().optional().default(false).describe('Replace every non-overlapping match of old_text'),
+        track: z.boolean().optional().default(false).describe('Submit the edit as Tracked Changes (meta.tc) in the Review panel'),
+        create_if_missing: z.boolean().optional().default(false).describe('Create remote_path (and missing folders) via POST /project/<id>/doc if it does not exist yet (only with content or local_path)'),
+        expected_version: z.number().int().nonnegative().optional().describe('Refuse to write if the remote doc version no longer equals this value'),
+      },
+      annotations: WRITE(false, false),
+    },
+    async ({ project_id, remote_path, content, local_path, old_text, new_text, occurrence, replace_all, track, create_if_missing, expected_version }, extra) => {
+      const resolveEditInput = async (): Promise<{ input: DocEditInput; normalizedPath: string; absLocalPath?: string }> => {
+        const normalizedPath = normalizeRemotePath(remote_path);
+        const hasContent = content !== undefined;
+        const hasLocal = local_path !== undefined;
+        const hasSearchReplace = old_text !== undefined || new_text !== undefined;
+        const modeCount = Number(hasContent) + Number(hasLocal) + Number(hasSearchReplace);
+
+        if (modeCount !== 1) {
+          throw new Error('Provide exactly one of: content, local_path, or old_text + new_text');
+        }
+        if (hasSearchReplace && (old_text === undefined || new_text === undefined)) {
+          throw new Error('Both old_text and new_text are required for find-and-replace');
+        }
+        if (hasSearchReplace && old_text === '') {
+          throw new Error('old_text must not be empty');
+        }
+        if (!hasSearchReplace && (occurrence !== undefined || replace_all)) {
+          throw new Error('occurrence and replace_all only apply with old_text and new_text');
+        }
+        if (occurrence !== undefined && replace_all) {
+          throw new Error('Cannot combine occurrence with replace_all');
+        }
+        if (create_if_missing && hasSearchReplace) {
+          throw new Error('create_if_missing only applies with content or local_path');
+        }
+
+        if (hasLocal) {
+          const absLocalPath = resolve(local_path!);
+          const raw = await readFile(absLocalPath);
+          if (!isEditableTextBuffer(raw)) {
+            throw new Error(`Local file is binary or not valid UTF-8: ${absLocalPath}`);
+          }
+          return { input: { content: raw.toString('utf-8') }, normalizedPath, absLocalPath };
+        }
+        if (hasContent) {
+          return { input: { content: content! }, normalizedPath };
+        }
+        return {
+          input: {
+            oldText: old_text!,
+            newText: new_text!,
+            ...(occurrence !== undefined ? { occurrence } : {}),
+            ...(replace_all ? { replaceAll: true } : {}),
+          },
+          normalizedPath,
+        };
+      };
+
+      return gatedWrite(
+        extra,
+        async () => {
+          const { input, normalizedPath } = await resolveEditInput();
+          const client = await getClient();
+          return client.editDoc(project_id, normalizedPath, input, {
+            track,
+            createIfMissing: create_if_missing,
+            ...(expected_version !== undefined ? { expectedVersion: expected_version } : {}),
+          });
+        },
+        async () => {
+          const { input, normalizedPath, absLocalPath } = await resolveEditInput();
+          const client = await getClient();
+          const name = await projectName(client, project_id);
+          const plan = await client.planDocEdit(project_id, normalizedPath, input, {
+            createIfMissing: create_if_missing,
+          });
+          if (expected_version !== undefined && plan.version !== expected_version) {
+            throw new OtEditConflictError(
+              `${plan.path} changed since the preview (version ${expected_version} -> ${plan.version ?? 'missing'}); nothing was written, run the command again`
+            );
+          }
+
+          if (!plan.changed && !plan.willCreate) {
+            return {
+              noWrite: {
+                applied: false,
+                changed: false,
+                path: plan.path,
+                docId: plan.docId,
+                version: plan.version,
+                message: 'No differences; document on Overleaf already matches.',
+              },
+            };
+          }
+
+          const lines = [
+            `Edit document via real-time OT${track ? ' (tracked changes)' : ''} in Overleaf project ${projectLabel(project_id, name)}`,
+            '',
+            `Document: ${inlineText(plan.path)}`,
+            `Action: ${plan.willCreate ? 'create new doc via POST /doc and populate via applyOtUpdate' : `apply ${countOf(plan.ops.length, 'OT operation')} in ${countOf(plan.batchCount, 'batch')} (from version ${plan.version})`}`,
+            ...(absLocalPath ? [`Local source: ${inlineText(absLocalPath)}`] : []),
+            ...(track ? ['Tracking: Tracked Changes enabled (lands as pending suggestions in Review panel)'] : ['Tracking: off (normal real-time collaborative edit, non-upload)']),
+          ];
+          if (plan.diff) {
+            lines.push('', 'Changes (a/ = current doc on Overleaf, b/ = after OT edit):', diffBlock(plan.diff));
+          }
+
+          let cliCommand: string | undefined;
+          if (absLocalPath) {
+            cliCommand = cli({
+              command: ['edit'],
+              options: [['--from', absLocalPath]],
+              flags: [
+                ...(track ? ['--track'] : []),
+                ...(create_if_missing ? ['--create'] : []),
+              ],
+              args: [plan.path, project_id],
+            });
+          } else if ('oldText' in input) {
+            cliCommand = cli({
+              command: ['edit'],
+              options: [
+                ['--old', input.oldText],
+                ['--new', input.newText],
+                ['--occurrence', occurrence],
+              ],
+              flags: [
+                ...(replace_all ? ['--all'] : []),
+                ...(track ? ['--track'] : []),
+              ],
+              args: [plan.path, project_id],
+            });
+          }
+
+          return {
+            message: lines.join('\n'),
+            cliCommand,
+            data: {
+              path: plan.path,
+              doc_id: plan.docId,
+              doc_type: plan.type,
+              will_create: plan.willCreate,
+              version: plan.version,
+              op_count: plan.ops.length,
+              batch_count: plan.batchCount,
+              track,
+              ...(plan.diff ? { diff: plan.diff } : {}),
+            },
+            apply: () => client.editDoc(project_id, plan.path, input, {
+              track,
+              createIfMissing: create_if_missing,
+              ...(plan.version !== null ? { expectedVersion: plan.version } : {}),
+            }),
+          };
+        },
+      );
+    }
   );
 
   // -------------------------------------------------------------------------

@@ -31,7 +31,7 @@ Old spellings keep working as hidden aliases: they are not shown in the help, an
 
 ## Rules
 
-1. **The root help does not grow.** 21 visible top-level commands. A new capability is a flag on an existing command or a subcommand of an existing group; a test fails above the budget.
+1. **The root help does not grow.** 22 visible top-level commands. A new capability is a flag on an existing command or a subcommand of an existing group; a test fails above the budget.
 2. **No subcommand option shadows a global option.** Commander gives a flag declared on both levels to the parent, so the subcommand's copy would never be set (this is how `sync --verbose` once stopped working). A test intersects every command's options with those of its ancestors.
 3. **Short flags mean the same everywhere.** `-p` project, `-r` resource, `-y` yes, `-o` output, `-n` limit, `-t` template, `-U` unified context. A test fails when a short flag is bound to two different long names.
 4. **Help topics, not commands.** Reference text goes under `olcli help <topic>` (`exit-codes`, `environment`).

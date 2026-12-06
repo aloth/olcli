@@ -42,6 +42,13 @@ import {
   // Tracked changes and suggestions
   TrackedChange, ListTrackedChangesOptions, ProjectReview, RejectConflictError,
   SuggestionEdit, SuggestionResult, SuggestionOutcome, SuggestionPlan, SuggestionPermissionError,
+  // Real-time OT text editing (sharejs-text-ot and history-ot)
+  DocState, DocEditInput, EditDocOptions, DocEditPlan, DocEditResult,
+  PushFileOtOptions, PushFileOtResult,
+  OtEditConflictError, OtPermissionError, OtUnsupportedFormatError,
+  computeTextOps, chunkTextOps, planSearchReplace, merge3Way,
+  buildHistoryOtOperations, applyHistoryOtTextOperation, extractHistoryOtVisibleContent,
+  isEditableTextBuffer, normalizeLineEndings, renderDocEditDiff,
   // Config utilities
   getBaseUrl, setBaseUrl, getSessionCookie, setSessionCookie,
   getSessionCookieName, setSessionCookieName, getCsrf, setCsrf,

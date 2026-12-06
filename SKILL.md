@@ -121,7 +121,7 @@ olcli-mcp
 npx -y --package @aloth/olcli olcli-mcp
 ```
 
-Available MCP tools: `list_projects`, `get_project_info`, `pull_project`, `push_file`, `compile`, `download_pdf`, `list_comments`, `get_entities`, `download_file`, `add_comment`, `reply_to_comment`, `resolve_comment`, `delete_entity`, `rename_entity`, `rename_project`, `plan_project_renames`, `compile_with_outputs`, `diff_project`, `create_project`, `accept_tracked_changes`, `reject_tracked_changes`, `suggest_changes` (experimental).
+Available MCP tools: `list_projects`, `get_project_info`, `pull_project`, `push_file`, `edit_doc`, `compile`, `download_pdf`, `list_comments`, `get_entities`, `download_file`, `add_comment`, `reply_to_comment`, `resolve_comment`, `delete_entity`, `rename_entity`, `rename_project`, `plan_project_renames`, `compile_with_outputs`, `diff_project`, `create_project`, `accept_tracked_changes`, `reject_tracked_changes`, `suggest_changes` (experimental).
 
 `compile`, `download_pdf` and `compile_with_outputs` accept an optional `resource_path` to compile a specific root document.
 
@@ -299,10 +299,11 @@ zip arxiv.zip *.tex main.bbl figures/*.pdf
 | `olcli project create <name>` | Create a blank or example project |
 | `olcli info [project]` | Show project details |
 | `olcli pull [project] [dir]` | Download project files |
-| `olcli push [dir]` | Upload local changes |
-| `olcli sync [dir]` | Bidirectional sync |
+| `olcli push [dir]` | Upload or OT-edit local changes (`--ot`, `--track`) |
+| `olcli sync [dir]` | Bidirectional sync (`--ot`, `--track`) |
 | `olcli diff [project] [dir]` | Content-level diff of local files vs. the live remote |
-| `olcli upload <file> [project]` | Upload a single file (`--to <path>` sets the remote destination) |
+| `olcli upload <file> [project]` | Upload a single file (`--to <path>`, `--ot`, `--track`) |
+| `olcli edit <file> [project]` | Edit a text document via real-time OT (`--from`, `--old`/`--new`, `--track`, `--create`, `--dry-run`) |
 | `olcli download <file> [project]` | Download a single file |
 | `olcli delete <file> [project]` | Delete a remote file or folder (alias: `rm`) |
 | `olcli rename <old> <new> [project]` | Rename or move a remote file or folder (alias: `mv`); `<new>` with a folder part moves, a trailing `/` moves and keeps the name |

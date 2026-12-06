@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Non-upload real-time OT text editing (`olcli edit`, `--ot`, MCP `edit_doc`)** - edit Overleaf text documents over the Socket.IO collaboration channel (`applyOtUpdate`) instead of HTTP `/upload`, so Overleaf records normal collaborative edits in History and merges with coauthors instead of whole-file upload replacements. Supports both `sharejs-text-ot` (with `meta.tc` for `--track`) and `history-ot` (`TextOperation` scan ops with per-op `tracking` and preserved collaborator tracked-delete ranges), and creates missing text documents via `POST /project/<id>/doc`. Includes ASCII-escaped Socket.IO 0.9 framing (`\uXXXX`) and 8 KiB wire-byte chunking so large multi-byte UTF-8 edits (such as CJK and LaTeX math) never drop or corrupt across `xhr-polling` packet boundaries
+- **Multi-user concurrency and precision guardrails for OT edits** - `olcli pull`, `push`, and `sync` maintain last-synced text snapshots under `.olcli-base/` (ignored by `scanLocalFiles`) so `olcli push --ot` and `olcli sync --ot` perform a conservative 3-way line merge when collaborators edited elsewhere, write merged remote changes back locally, and refuse overlapping, adjacent, or missing-base conflicts with exit status 5 (`OtEditConflictError`) unless `--force` is passed. `olcli edit` supports surgical `--old`/`--new` replacement (with ambiguity and overlapping-match checks, `--occurrence`, `--all`, `--dry-run`, `--base`, and `--expected-version`), waits for `otUpdateApplied` commit confirmations, reconciles in-flight single-batch concurrent edits, and aborts multi-batch edits before sending stale offsets if a collaborator edits mid-transfer
+- **MCP `edit_doc` tool, `push_file(mode="ot")`, and git remote helper `OLCLI_OT_PUSH=1`** - adds the write-gated `edit_doc` MCP tool (supporting `content`, `local_path`, or surgical `old_text`/`new_text`, optional `track`, `create_if_missing`, and `expected_version`), adds `mode: "ot"` + `track` to `push_file` (with live `planDocEdit` diffs and version-pinned `expectedVersion`), and adds `OLCLI_OT_PUSH=1` / `OLCLI_OT_TRACK=1` to `git-remote-overleaf` with 3-way base protection. Binary files and stored non-doc files still fall back cleanly to HTTP `/upload`
+
 ## [1.0.0-rc.1] - 2026-12-01
 
 ### Changed
