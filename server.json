@@ -13,23 +13,34 @@
     {
       "src": "https://aloth.github.io/olcli/assets/logo.svg",
       "mimeType": "image/svg+xml",
-      "sizes": ["any"]
+      "sizes": [
+        "any"
+      ]
     }
   ],
-  "version": "1.0.0",
+  "version": "1.1.0",
   "packages": [
     {
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@aloth/olcli",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "runtimeHint": "npx",
       "runtimeArguments": [
-        { "type": "positional", "value": "-y" },
-        { "type": "positional", "value": "--package" }
+        {
+          "type": "positional",
+          "value": "-y"
+        },
+        {
+          "type": "positional",
+          "value": "--package"
+        }
       ],
       "packageArguments": [
-        { "type": "positional", "value": "olcli-mcp" }
+        {
+          "type": "positional",
+          "value": "olcli-mcp"
+        }
       ],
       "transport": {
         "type": "stdio"
