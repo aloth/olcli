@@ -9,11 +9,14 @@ All notable changes to this project will be documented in this file.
 - **Multi-user concurrency and precision guardrails for OT edits** - `olcli pull`, `push`, and `sync` maintain last-synced text snapshots under `.olcli-base/` (ignored by `scanLocalFiles`) so `olcli push --ot` and `olcli sync --ot` perform a conservative 3-way line merge when collaborators edited elsewhere, write merged remote changes back locally, and refuse overlapping, adjacent, or missing-base conflicts with exit status 5 (`OtEditConflictError`) unless `--force` is passed. `olcli edit` supports surgical `--old`/`--new` replacement (with ambiguity and overlapping-match checks, `--occurrence`, `--all`, `--dry-run`, `--base`, and `--expected-version`), waits for `otUpdateApplied` commit confirmations, reconciles in-flight single-batch concurrent edits, and aborts multi-batch edits before sending stale offsets if a collaborator edits mid-transfer
 - **MCP `edit_doc` tool, `push_file(mode="ot")`, and git remote helper `OLCLI_OT_PUSH=1`** - adds the write-gated `edit_doc` MCP tool (supporting `content`, `local_path`, or surgical `old_text`/`new_text`, optional `track`, `create_if_missing`, and `expected_version`), adds `mode: "ot"` + `track` to `push_file` (with live `planDocEdit` diffs and version-pinned `expectedVersion`), and adds `OLCLI_OT_PUSH=1` / `OLCLI_OT_TRACK=1` to `git-remote-overleaf` with 3-way base protection. Binary files and stored non-doc files still fall back cleanly to HTTP `/upload`
 
-## [1.0.0-rc.1] - 2026-12-01
+## [1.0.0] - 2026-12-06
 
 ### Changed
 - **Node.js 22 or newer required** - `engines.node` rises from `>=20.18.1` to `>=22.0.0`, matching the support policy in `docs/STABILITY.md`. Node 20 reached end of life on 2026-04-30; Node 22 ships the built-in WebSocket client used by `olcli auth --browser`
-- **1.0 contract freeze (prerelease on `next`)** - command and option names (`docs/CLI-CONVENTIONS.md`), exit statuses (`olcli help exit-codes`), `--json` field names and types, environment variables, the library exports (`docs/LIBRARY.md`), MCP tool names and input schemas, and `overleaf::` git remote URLs are frozen for 1.0 under `docs/STABILITY.md`. Deprecated aliases (`diff --main`, `project rename-bulk --apply`, `whoami`, `check`) remain supported through 1.x. Test this release candidate with `npm i -g @aloth/olcli@next` and report any regressions on GitHub; only fixes land between now and 1.0.0
+- **1.0 stability contract** - command and option names (`docs/CLI-CONVENTIONS.md`), exit statuses (`olcli help exit-codes`), `--json` field names and types, environment variables, the library exports (`docs/LIBRARY.md`), MCP tool names and input schemas, and `overleaf::` git remote URLs are covered by semantic versioning under `docs/STABILITY.md`. Deprecated aliases (`diff --main`, `project rename-bulk --apply`, `whoami`, `check`) remain supported through 1.x
+
+### Added
+- **Project identity and docs polish** - vector project mark (`docs/assets/logo.svg`) with explicit brand license (`docs/assets/LICENSE.md`), MCP Registry icon metadata in `server.json`, landing page mobile layout fixes, and standalone terminal workflow preview in `README.md`
 
 ## [0.19.0] - 2026-11-25
 

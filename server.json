@@ -16,13 +16,13 @@
       "sizes": ["any"]
     }
   ],
-  "version": "1.0.0-rc.1",
+  "version": "1.0.0",
   "packages": [
     {
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@aloth/olcli",
-      "version": "1.0.0-rc.1",
+      "version": "1.0.0",
       "runtimeHint": "npx",
       "runtimeArguments": [
         { "type": "positional", "value": "-y" },
