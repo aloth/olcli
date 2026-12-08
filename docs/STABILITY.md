@@ -13,7 +13,7 @@ A minor or patch release does not break these. New entries may be added in a min
 - **The library API**: the exports of `@aloth/olcli` listed in [LIBRARY.md](LIBRARY.md), their names, parameters and return types. Adding an optional parameter or a field to a returned object is a minor change.
 - **The MCP server**: tool names and their input schemas. A minor release may add tools and optional input fields; it does not rename or remove a tool or make an optional field required. Tools that write keep asking for confirmation.
 - **The git remote helper**: the `overleaf::` URL forms it accepts.
-- **Node.js support**: 1.0 requires Node 22 or newer. The minimum rises to Node 24 in 1.1, after Node 22 reaches its end of life. A rise of the minimum is announced at least one minor release in advance, as a notice olcli prints on the older runtime, and is never part of a patch release.
+- **Node.js support**: 1.0 requires Node 22 or newer. The minimum rises to Node 24 in a future minor release after Node 22 reaches its end of life. A rise of the minimum is announced at least one minor release in advance, as a notice olcli prints on the older runtime, and is never part of a patch release.
 
 ## Not covered
 
