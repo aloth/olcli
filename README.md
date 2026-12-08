@@ -130,10 +130,11 @@ Inside a pulled directory (it contains `.olcli.json`), the project argument can 
 | `olcli project rename <new> [project]` | Rename the project itself |
 | `olcli project rename-bulk` | Rename many projects by pattern (dry run unless `--yes`) |
 | `olcli pull [project] [dir]` | Download project files |
-| `olcli push [dir]` | Upload local changes (`--dry-run`, `--all`, `--delete`) |
-| `olcli sync [dir]` | Pull then push, propagating local deletions (`--no-delete`, `--dry-run`) |
+| `olcli push [dir]` | Upload or OT-edit local changes (`--ot`, `--track`, `--dry-run`, `--all`, `--delete`) |
+| `olcli sync [dir]` | Pull then push, propagating local deletions (`--ot`, `--track`, `--no-delete`, `--dry-run`) |
 | `olcli diff [project] [dir]` | Content diff against the live project (`--name-only`, `--exit-code`, `--latexdiff`, `--pdf`) |
-| `olcli upload <file> [project]` | Upload one file (`--to <path>`) |
+| `olcli upload <file> [project]` | Upload one file (`--to <path>`, `--ot`, `--track`) |
+| `olcli edit <file> [project]` | Edit a text document via real-time OT (`--from`, `--old`/`--new`, `--track`, `--dry-run`) |
 | `olcli download <file> [project]` | Download one file (`-o`) |
 | `olcli delete <file> [project]` | Delete a file or folder (alias `rm`) |
 | `olcli rename <old> <new> [project]` | Rename or move a file or folder (alias `mv`) |

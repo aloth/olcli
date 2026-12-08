@@ -19,6 +19,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { OverleafClient } from './client.js';
+import { OtEditConflictError, isEditableTextBuffer } from './ot-edit.js';
 import { formatErrorText } from './errors.js';
 import {
   getSessionCookie,
@@ -203,17 +204,43 @@ async function pushChanges(
   projectId: string,
   parsed: ParsedExport,
   _state: HelperState,
+  beforeSnapshot?: Map<string, Buffer>,
+  force = false,
 ): Promise<void> {
   const ignoreCtx = loadIgnore(process.cwd(), {});
+  const otEnv = (process.env.OLCLI_OT_PUSH ?? '').trim().toLowerCase();
+  const useOt = otEnv === '1' || otEnv === 'true' || otEnv === 'yes';
+  const trackEnv = (process.env.OLCLI_OT_TRACK ?? '').trim().toLowerCase();
+  const track = trackEnv === '1' || trackEnv === 'true' || trackEnv === 'yes';
 
-  // Upload modified/new files
+  let projectInfo = useOt ? await client.getProjectInfo(projectId) : undefined;
+  let folderTree = useOt ? ((await client.getFolderTreeFromSocket(projectId)) ?? undefined) : undefined;
+
+  // Push modified/new files
   for (const file of parsed.files) {
     if (shouldIgnore(file.path, ignoreCtx)) {
       debug(`Skipping ignored file: ${file.path}`);
       continue;
     }
-    debug(`Uploading: ${file.path}`);
-    await client.uploadFile(projectId, null, file.path, file.content);
+    if (useOt) {
+      debug(`Pushing via OT: ${file.path}`);
+      const beforeBuf = !force ? beforeSnapshot?.get(file.path) : undefined;
+      const baseContent = beforeBuf && isEditableTextBuffer(beforeBuf) ? beforeBuf.toString('utf-8') : undefined;
+      const res = await client.pushFileOt(projectId, file.path, file.content, {
+        track,
+        baseContent,
+        projectInfo,
+        folderTree,
+      });
+      if (res.mode === 'ot' && res.created) {
+        // Refresh project info when a doc was created so subsequent pushes see it if needed.
+        projectInfo = await client.getProjectInfo(projectId);
+        folderTree = (await client.getFolderTreeFromSocket(projectId)) ?? folderTree;
+      }
+    } else {
+      debug(`Uploading: ${file.path}`);
+      await client.uploadFile(projectId, null, file.path, file.content);
+    }
   }
 
   // Delete removed files
@@ -473,7 +500,17 @@ async function main(): Promise<void> {
           continue;
         }
 
-        await pushChanges(overleaf, projectId, parsed, state);
+        const beforeMap = new Map(before.files.map(f => [f.path, f.data]));
+        try {
+          await pushChanges(overleaf, projectId, parsed, state, beforeMap, force);
+        } catch (err) {
+          if (err instanceof OtEditConflictError) {
+            process.stdout.write(`error refs/heads/main ${err.message}\n\n`);
+            debug(`OT push conflict: ${err.message}`);
+            continue;
+          }
+          throw err;
+        }
 
         // Report success for each ref that was pushed
         process.stdout.write('ok refs/heads/main\n');

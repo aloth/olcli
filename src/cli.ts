@@ -15,7 +15,8 @@ import { writeFileSync, readFileSync, existsSync, mkdirSync, mkdtempSync, rmSync
 import { join, dirname, basename } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { OverleafClient, resolveCommentConcurrency, type TrackedChange } from './client.js';
+import { OverleafClient, resolveCommentConcurrency, type DocEditInput, type TrackedChange } from './client.js';
+import { OtEditConflictError, isEditableTextBuffer, normalizeLineEndings } from './ot-edit.js';
 import { formatAuthor } from './tracked-changes.js';
 import { resolveRemotePath, resolveWithin, normalizeRemotePath, safeLocalName, legacyLocalName } from './paths.js';
 import { planProjectRenames } from './rename-plan.js';
@@ -1430,9 +1431,17 @@ program
   .description('Upload a file to a project')
   .option('--to <path>', 'Destination path within the project (default: derived from <file>)')
   .option('--folder <id>', 'Target folder ID (default: root)')
+  .option('--ot', 'Edit text documents via Socket.IO OT (applyOtUpdate) instead of HTTP upload')
+  .option('--track', 'With --ot, submit text edits as Tracked Changes suggestions')
   .option('--cookie <session>', 'Session cookie override')
   .action(async (file, project, options) => {
-    const spinner = ora('Uploading file...').start();
+    if (options.track && !options.ot) {
+      usageError('--track only applies with --ot.');
+    }
+    if (options.folder && options.ot) {
+      usageError('--folder cannot be combined with --ot; use --to <dir/file> instead.');
+    }
+    const spinner = ora(options.ot ? 'Pushing file via OT...' : 'Uploading file...').start();
     try {
       const client = await getClient(options.cookie);
       const proj = await resolveProject(client, project);
@@ -1452,6 +1461,27 @@ program
       // Pass folder ID or null for root folder (client will compute it)
       const folderId = options.folder || null;
 
+      if (options.ot) {
+        const result = await client.pushFileOt(proj.id, fileName, content, {
+          track: options.track === true,
+          rootFolderId: folderId
+        });
+        if (result.mode === 'ot') {
+          const trackNote = result.tracked ? ' (tracked changes)' : '';
+          if (!result.changed && !result.created) {
+            spinner.succeed(`Unchanged: ${result.path} already matches "${proj.name}"`);
+          } else if (result.created) {
+            spinner.succeed(`Created via OT: ${result.path} -> "${proj.name}" (${result.opCount} op(s)${trackNote})`);
+          } else {
+            spinner.succeed(`Edited via OT: ${result.path} -> "${proj.name}" (${result.opCount} op(s), v${result.versionBefore} -> v${result.versionAfter}${trackNote})`);
+          }
+        } else {
+          spinner.succeed(`Uploaded (${result.reason} fallback): ${fileName} -> "${proj.name}"`);
+        }
+        setLastProject(proj.id);
+        return;
+      }
+
       const result = await client.uploadFile(proj.id, folderId, fileName, content);
 
       if (result.success) {
@@ -1462,7 +1492,239 @@ program
       }
 
       setLastProject(proj.id);
-    } catch (error: any) {
+    } catch (error: unknown) {
+      failWith(spinner, error);
+    }
+  });
+
+const BASE_SNAPSHOT_DIR = '.olcli-base';
+
+/** Store a clean last-synced text snapshot inside `.olcli-base/` for 3-way OT merges (dot-dir, ignored by scanLocalFiles). */
+function writeBaseSnapshot(targetDir: string, relativePath: string, content: Buffer | string): void {
+  const buf = typeof content === 'string' ? Buffer.from(content, 'utf-8') : content;
+  if (!isEditableTextBuffer(buf)) return;
+  const baseRoot = join(targetDir, BASE_SNAPSHOT_DIR);
+  const dest = resolveWithin(baseRoot, relativePath);
+  if (!dest) return;
+  mkdirSync(dirname(dest), { recursive: true });
+  writeFileSync(dest, buf);
+}
+
+/** Read the last-synced base text snapshot from `.olcli-base/` when available. */
+function readBaseSnapshot(targetDir: string, relativePath: string): string | undefined {
+  const baseRoot = join(targetDir, BASE_SNAPSHOT_DIR);
+  const src = resolveWithin(baseRoot, relativePath);
+  if (!src || !existsSync(src)) return undefined;
+  try {
+    const buf = readFileSync(src);
+    return isEditableTextBuffer(buf) ? buf.toString('utf-8') : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Remove a deleted file's base snapshot from `.olcli-base/` if present. */
+function removeBaseSnapshot(targetDir: string, relativePath: string): void {
+  const baseRoot = join(targetDir, BASE_SNAPSHOT_DIR);
+  const target = resolveWithin(baseRoot, relativePath);
+  if (!target || !existsSync(target)) return;
+  try {
+    rmSync(target, { force: true });
+  } catch {
+    // Best-effort cleanup only.
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// OT EDIT COMMAND (NON-UPLOAD)
+// ─────────────────────────────────────────────────────────────────────────────
+
+program
+  .command('edit <file> [project]')
+  .description('Edit a text document via real-time OT (non-upload)')
+  .option('-p, --project <project>', 'Project name or ID (overrides .olcli.json)')
+  .option('--from <path>', 'Read replacement content from a local file, or - for stdin')
+  .option('--base <path>', 'Base snapshot file for 3-way merge against concurrent remote edits (requires --from)')
+  .option('--old <text>', 'Exact text to replace (surgical find-and-replace)')
+  .option('--new <text>', 'Replacement text for --old')
+  .option('--occurrence <n>', '1-based match to replace when --old matches more than once')
+  .option('--all', 'Replace every occurrence of --old')
+  .option('--track', 'Submit edits as Tracked Changes suggestions in the Review panel')
+  .option('--create', 'Create <file> via Overleaf doc creation if it does not exist (requires --from)')
+  .option('--expected-version <n>', 'Refuse to write if the remote doc version changed since preview')
+  .option('--dry-run', 'Preview the OT diff without writing to Overleaf')
+  .option('--json', 'Output structured JSON')
+  .option('--cookie <session>', 'Session cookie override')
+  .addHelpText('after', `
+Edits Overleaf text documents over the real-time Socket.IO collaboration
+channel (applyOtUpdate) instead of HTTP /upload. Overleaf records a normal
+collaborative edit in History and merges with coauthors instead of overwriting
+the whole file.
+
+Examples:
+  olcli edit main.tex --from main.tex
+  olcli edit main.tex "My Paper" --old "old term" --new "new term" --track
+  olcli edit main.tex --old "foo" --new "bar" --dry-run
+  cat main.tex | olcli edit main.tex --from -`)
+  .action(async (file: string, project: string | undefined, options) => {
+    if (project && options.project && project !== options.project) {
+      usageError('Give the project either as an argument or with --project, not both.');
+    }
+
+    const hasFrom = options.from !== undefined;
+    const hasOld = options.old !== undefined;
+    const hasNew = options.new !== undefined;
+
+    if (hasFrom && (hasOld || hasNew)) {
+      usageError('Use either --from <path> or --old/--new, not both.');
+    }
+    if (!hasFrom && !(hasOld && hasNew)) {
+      usageError('Specify either --from <path> (or -) or both --old <text> and --new <text>.');
+    }
+    if ((options.occurrence !== undefined || options.all) && hasFrom) {
+      usageError('--occurrence and --all only apply with --old and --new.');
+    }
+    if (options.occurrence !== undefined && options.all) {
+      usageError('Cannot combine --occurrence with --all.');
+    }
+    if (options.create && !hasFrom) {
+      usageError('--create only applies with --from <path>.');
+    }
+    if (options.base !== undefined && !hasFrom) {
+      usageError('--base only applies with --from <path>.');
+    }
+    if (hasOld && options.old === '') {
+      usageError('--old must not be empty.');
+    }
+
+    let baseContent: string | undefined;
+    if (options.base !== undefined) {
+      try {
+        const rawBase = readFileSync(options.base);
+        if (!isEditableTextBuffer(rawBase)) {
+          usageError(`${options.base} is a binary file or not valid UTF-8.`);
+        }
+        baseContent = rawBase.toString('utf-8');
+      } catch (error) {
+        if (error instanceof UsageError) usageError(error.message);
+        usageError(`Cannot read base file ${options.base}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+
+    let occurrence: number | undefined;
+    if (options.occurrence !== undefined) {
+      const parsed = Number(options.occurrence);
+      if (!Number.isInteger(parsed) || parsed < 1) {
+        usageError(`--occurrence must be a positive integer (got ${options.occurrence}).`);
+      }
+      occurrence = parsed;
+    }
+
+    let expectedVersion: number | undefined;
+    if (options.expectedVersion !== undefined) {
+      const parsed = Number(options.expectedVersion);
+      if (!Number.isInteger(parsed) || parsed < 0) {
+        usageError(`--expected-version must be a non-negative integer (got ${options.expectedVersion}).`);
+      }
+      expectedVersion = parsed;
+    }
+
+    let input: DocEditInput;
+    if (hasFrom) {
+      try {
+        if (options.from === '-') {
+          const text = await readStdin();
+          if (!isEditableTextBuffer(Buffer.from(text, 'utf-8'))) {
+            usageError('stdin contains binary data and cannot be edited as a text document.');
+          }
+          input = { content: text };
+        } else {
+          const raw = readFileSync(options.from);
+          if (!isEditableTextBuffer(raw)) {
+            usageError(`${options.from} is a binary file or not valid UTF-8; use \`olcli upload\` for binary files.`);
+          }
+          input = { content: raw.toString('utf-8') };
+        }
+      } catch (error) {
+        if (error instanceof UsageError) usageError(error.message);
+        usageError(`Cannot read content from ${options.from}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    } else {
+      input = {
+        oldText: options.old as string,
+        newText: options.new as string,
+        ...(occurrence !== undefined ? { occurrence } : {}),
+        ...(options.all ? { replaceAll: true } : {})
+      };
+    }
+
+    const spinner = ora(options.dryRun ? 'Planning OT edit...' : 'Editing document via OT...').start();
+    try {
+      const client = await getClient(options.cookie);
+      const proj = await resolveProject(client, project ?? options.project);
+
+      if (options.dryRun) {
+        const plan = await client.planDocEdit(proj.id, file, input, {
+          createIfMissing: options.create === true,
+          baseContent
+        });
+        spinner.stop();
+
+        if (options.json) {
+          console.log(JSON.stringify({
+            projectId: proj.id,
+            projectName: proj.name,
+            docId: plan.docId,
+            path: plan.path,
+            willCreate: plan.willCreate,
+            version: plan.version,
+            changed: plan.changed,
+            opCount: plan.ops.length,
+            batchCount: plan.batchCount,
+            tracked: options.track === true,
+            diff: plan.diff,
+            ...(plan.matchCount !== undefined ? { matchCount: plan.matchCount } : {}),
+            ...(plan.replacedCount !== undefined ? { replacedCount: plan.replacedCount } : {})
+          }, null, 2));
+        } else if (!plan.changed && !plan.willCreate) {
+          console.log(chalk.yellow(`No differences in ${plan.path}. Nothing would be written.`));
+        } else {
+          if (plan.diff) console.log(plan.diff.trimEnd());
+          const actionLabel = plan.willCreate ? 'create and edit' : 'edit';
+          const trackNote = options.track ? ' as tracked changes' : '';
+          console.log(chalk.dim(`Dry run: would ${actionLabel} ${plan.path} via OT (${plan.ops.length} op(s) in ${plan.batchCount} batch(es)${trackNote}).`));
+        }
+        setLastProject(proj.id);
+        return;
+      }
+
+      const result = await client.editDoc(proj.id, file, input, {
+        track: options.track === true,
+        createIfMissing: options.create === true,
+        expectedVersion,
+        baseContent
+      });
+      spinner.stop();
+
+      if (options.json) {
+        console.log(JSON.stringify({
+          projectId: proj.id,
+          projectName: proj.name,
+          ...result
+        }, null, 2));
+      } else {
+        const trackNote = result.tracked ? ' (tracked changes)' : '';
+        if (!result.changed && !result.created) {
+          console.log(chalk.yellow(`No changes: ${result.path} already matches.`));
+        } else if (result.created) {
+          console.log(chalk.green(`Created and edited ${result.path} via OT (${result.opCount} op(s)${trackNote}).`));
+        } else {
+          console.log(chalk.green(`Edited ${result.path} via OT (${result.opCount} op(s), v${result.versionBefore} -> v${result.versionAfter}${trackNote}).`));
+        }
+      }
+
+      setLastProject(proj.id);
+    } catch (error: unknown) {
       failWith(spinner, error);
     }
   });
@@ -1842,7 +2104,9 @@ program
           if (!existsSync(fileDir)) {
             mkdirSync(fileDir, { recursive: true });
           }
-          writeFileSync(filePath, entry.getData());
+          const fileData = entry.getData();
+          writeFileSync(filePath, fileData);
+          writeBaseSnapshot(targetDir, entry.entryName, fileData);
           fileCount++;
         }
       }
@@ -1893,6 +2157,9 @@ program
   .description('Upload local changes to Overleaf project')
   .option('-p, --project <project>', 'Project name or ID (overrides .olcli.json)')
   .option('--all', 'Upload all files (not just changed)')
+  .option('--ot', 'Edit text documents via Socket.IO OT (applyOtUpdate) instead of HTTP upload')
+  .option('--track', 'With --ot, submit text edits as Tracked Changes suggestions')
+  .option('--force', 'With --ot, push without 3-way merge (local overwrites concurrent remote edits)')
   .option('--delete', 'Propagate local deletions to the remote (opt-in; see docs)')
   .option('--dry-run', 'Show what would be uploaded without uploading')
   .option('--probe-folder', 'Probe for correct folder ID (use if uploads fail with folder_not_found)')
@@ -1901,6 +2168,12 @@ program
   .option('--show-ignored', 'Print files skipped by ignore rules')
   .option('--cookie <session>', 'Session cookie override')
   .action(async (dir, options) => {
+    if (options.track && !options.ot) {
+      usageError('--track only applies with --ot.');
+    }
+    if (options.force && !options.ot) {
+      usageError('--force only applies with --ot.');
+    }
     const targetDir = dir || '.';
     const metaPath = join(targetDir, '.olcli.json');
 
@@ -2009,7 +2282,8 @@ program
       if (options.dryRun) {
         spinner.stop();
         if (filesToUpload.length > 0) {
-          console.log(chalk.bold(`Would upload ${filesToUpload.length} file(s) to "${projectName}":`));
+          const verb = options.ot ? 'push via OT' : 'upload';
+          console.log(chalk.bold(`Would ${verb} ${filesToUpload.length} file(s) to "${projectName}":`));
           for (const f of filesToUpload) {
             console.log(`  ${chalk.cyan(f.relativePath)}`);
           }
@@ -2061,20 +2335,65 @@ program
         folderTree = { '': resolvedRootId };
       }
 
-      spinner.text = `Uploading ${filesToUpload.length} file(s)...`;
+      spinner.text = options.ot
+        ? `Pushing ${filesToUpload.length} file(s) via OT...`
+        : `Uploading ${filesToUpload.length} file(s)...`;
 
       let uploaded = 0;
+      let editedOt = 0;
+      let mergedOt = 0;
+      let createdOt = 0;
+      let unchangedOt = 0;
+      let uploadedFallback = 0;
+      let conflicted = 0;
       let failed = 0;
       let folderNotFoundCount = 0;
+
+      const projectInfoForOt = options.ot ? await client.getProjectInfo(projectId!) : undefined;
 
       for (const file of filesToUpload) {
         try {
           const content = readFileSync(file.path);
-          await client.uploadFile(projectId!, rootFolderId || null, file.relativePath, content, folderTree);
-          uploaded++;
-          spinner.text = `Uploading... (${uploaded}/${filesToUpload.length})`;
+          if (options.ot) {
+            const baseContent = options.force ? undefined : readBaseSnapshot(targetDir, file.relativePath);
+            const res = await client.pushFileOt(projectId!, file.relativePath, content, {
+              track: options.track === true,
+              baseContent,
+              requireBaseForExisting: options.force !== true,
+              projectInfo: projectInfoForOt,
+              folderTree,
+              rootFolderId: rootFolderId || null
+            });
+            if (res.mode === 'ot') {
+              if (res.finalContent !== undefined) {
+                if (res.mergedRemoteChanges) {
+                  // Write merged coauthor edits back to the local file so both sides stay in sync.
+                  writeFileSync(file.path, res.finalContent, 'utf-8');
+                  mergedOt++;
+                }
+                writeBaseSnapshot(targetDir, file.relativePath, res.finalContent);
+              }
+              if (res.created) createdOt++;
+              else if (res.changed) editedOt++;
+              else unchangedOt++;
+            } else {
+              uploadedFallback++;
+            }
+            const doneCount = editedOt + createdOt + unchangedOt + uploadedFallback;
+            spinner.text = `Pushing via OT... (${doneCount}/${filesToUpload.length})`;
+          } else {
+            await client.uploadFile(projectId!, rootFolderId || null, file.relativePath, content, folderTree);
+            writeBaseSnapshot(targetDir, file.relativePath, content);
+            uploaded++;
+            spinner.text = `Uploading... (${uploaded}/${filesToUpload.length})`;
+          }
         } catch (error: any) {
-          console.error(chalk.yellow(`\n  Warning: Failed to upload ${file.relativePath}: ${error.message}`));
+          if (error instanceof OtEditConflictError) {
+            console.error(chalk.red(`\n  Conflict: ${error.message}`));
+            conflicted++;
+            continue;
+          }
+          console.error(chalk.yellow(`\n  Warning: Failed to ${options.ot ? 'push' : 'upload'} ${file.relativePath}: ${error.message}`));
           failed++;
           if (error.message.includes('folder_not_found')) {
             folderNotFoundCount++;
@@ -2091,6 +2410,7 @@ program
         for (const path of filesToDelete) {
           try {
             await client.deleteByPath(projectId!, path);
+            removeBaseSnapshot(targetDir, path);
             deleted++;
           } catch (error: any) {
             // Already gone remotely is the common case and not an error worth
@@ -2108,7 +2428,22 @@ program
         writeFileSync(metaPath, JSON.stringify(meta, null, 2));
       }
 
-      if (failed > 0) {
+      if (options.ot) {
+        const parts: string[] = [];
+        if (editedOt > 0) parts.push(`${editedOt} edited via OT`);
+        if (mergedOt > 0) parts.push(`${mergedOt} 3-way merged with remote`);
+        if (createdOt > 0) parts.push(`${createdOt} created via OT`);
+        if (unchangedOt > 0) parts.push(`${unchangedOt} unchanged`);
+        if (uploadedFallback > 0) parts.push(`${uploadedFallback} uploaded (non-OT fallback)`);
+        if (conflicted > 0) parts.push(`${conflicted} conflicted (skipped)`);
+        const summary = parts.length > 0 ? parts.join(', ') : '0 files changed';
+        if (conflicted > 0 || failed > 0) {
+          spinner.warn(`Pushed to "${projectName}" (${summary})${failed > 0 ? `, ${failed} failed` : ''}`);
+          if (conflicted > 0) process.exitCode = EXIT.CONFLICT;
+        } else {
+          spinner.succeed(`Pushed to "${projectName}" (${summary})`);
+        }
+      } else if (failed > 0) {
         spinner.warn(`Uploaded ${uploaded} file(s), ${failed} failed`);
         if (folderNotFoundCount > 0 && !rootFolderId) {
           console.log(chalk.yellow('  Tip: Try running with --probe-folder to find the correct folder ID'));
@@ -2140,6 +2475,9 @@ program
   .command('sync [dir]')
   .description('Pull then push (bidirectional sync, propagates local deletions)')
   .option('-p, --project <project>', 'Project name or ID (overrides .olcli.json)')
+  .option('--ot', 'Edit text documents via Socket.IO OT (applyOtUpdate) instead of HTTP upload')
+  .option('--track', 'With --ot, submit text edits as Tracked Changes suggestions')
+  .option('--force', 'With --ot, push without 3-way merge (local overwrites concurrent remote edits)')
   .option('--no-delete', 'Do not propagate local deletions to the remote (safer)')
   .option('--dry-run', 'Show what would change without applying')
   .option('--no-default-ignore', 'Disable built-in LaTeX artifact ignore list (only .olignore applies)')
@@ -2151,6 +2489,12 @@ With the global --verbose, sync also lists each file it deleted on the remote,
 skipped, or pushed. Combine it with --dry-run to preview deletions:
   olcli sync --dry-run --verbose`)
   .action(async (dir, options) => {
+    if (options.track && !options.ot) {
+      usageError('--track only applies with --ot.');
+    }
+    if (options.force && !options.ot) {
+      usageError('--force only applies with --ot.');
+    }
     const targetDir = dir || '.';
 
     // Check if this is an existing project directory
@@ -2247,10 +2591,12 @@ skipped, or pushed. Combine it with --dry-run to preview deletions:
 
       // Merge: local changes take precedence for files modified after last pull
       let lastPull: Date | undefined;
+      let lastPullIso: string | undefined;
       let previousManifest: string[] = [];
       if (existsSync(metaPath)) {
         const meta = JSON.parse(readFileSync(metaPath, 'utf-8'));
-        lastPull = meta.lastPull ? new Date(meta.lastPull) : undefined;
+        lastPullIso = typeof meta.lastPull === 'string' ? meta.lastPull : undefined;
+        lastPull = lastPullIso ? new Date(lastPullIso) : undefined;
         if (Array.isArray(meta.remoteManifest)) {
           previousManifest = meta.remoteManifest as string[];
         }
@@ -2289,6 +2635,7 @@ skipped, or pushed. Combine it with --dry-run to preview deletions:
             }
             try {
               await client.deleteByPath(projectId, path);
+              removeBaseSnapshot(targetDir, path);
               filesDeletedRemote.push(path);
               // Drop from remoteFiles so we don't re-extract it below
               remoteFiles.delete(path);
@@ -2311,16 +2658,28 @@ skipped, or pushed. Combine it with --dry-run to preview deletions:
         }
 
         const localFile = localFiles.get(path);
-        if (localFile && lastPull && localFile.mtime > lastPull) {
+        let localEditedVsBase = false;
+        if (localFile && options.ot && isEditableTextBuffer(localFile.content)) {
+          const baseSnap = readBaseSnapshot(targetDir, path);
+          if (baseSnap !== undefined) {
+            localEditedVsBase = normalizeLineEndings(localFile.content.toString('utf-8')) !== normalizeLineEndings(baseSnap);
+          }
+        }
+        if (localFile && ((lastPull && localFile.mtime > lastPull) || localEditedVsBase)) {
           // Local file was modified after last pull - keep local, queue for upload if different
           if (!localFile.content.equals(remoteContent)) {
             filesToUpload.push({ path, content: localFile.content });
             filesKeptLocal.push(path);
+          } else if (!options.dryRun) {
+            writeBaseSnapshot(targetDir, path, remoteContent);
           }
           // Don't overwrite local file
         } else {
           // Write remote version
           writeFileSync(filePath, remoteContent);
+          if (!options.dryRun) {
+            writeBaseSnapshot(targetDir, path, remoteContent);
+          }
           filesUpdatedLocally.push(path);
         }
       }
@@ -2336,39 +2695,98 @@ skipped, or pushed. Combine it with --dry-run to preview deletions:
         }
       }
 
-      // Upload local changes
+      // Upload or OT-edit local changes
+      let syncOtCount = 0;
+      let syncMergedCount = 0;
+      let syncConflictedCount = 0;
+      let syncUploadFallbackCount = 0;
+      const syncConflictedPaths = new Set<string>();
       if (filesToUpload.length > 0 && !options.dryRun) {
-        spinner.text = `Uploading ${filesToUpload.length} local change(s)...`;
-        for (const file of filesToUpload) {
-          await client.uploadFile(projectId, null, file.path, file.content);
+        if (options.ot) {
+          spinner.text = `Pushing ${filesToUpload.length} local change(s) via OT...`;
+          const projectInfoForOt = await client.getProjectInfo(projectId);
+          const folderTree = (await client.getFolderTreeFromSocket(projectId)) ?? { '': await client.getRootFolderId(projectId) };
+          for (const file of filesToUpload) {
+            try {
+              const baseContent = options.force ? undefined : readBaseSnapshot(targetDir, file.path);
+              const res = await client.pushFileOt(projectId, file.path, file.content, {
+                track: options.track === true,
+                baseContent,
+                requireBaseForExisting: options.force !== true,
+                projectInfo: projectInfoForOt,
+                folderTree
+              });
+              if (res.mode === 'ot') {
+                syncOtCount++;
+                if (res.finalContent !== undefined) {
+                  if (res.mergedRemoteChanges) {
+                    const localTarget = resolveWithin(targetDir, file.path);
+                    if (localTarget) writeFileSync(localTarget, res.finalContent, 'utf-8');
+                    syncMergedCount++;
+                  }
+                  writeBaseSnapshot(targetDir, file.path, res.finalContent);
+                }
+              } else {
+                syncUploadFallbackCount++;
+              }
+            } catch (error) {
+              if (error instanceof OtEditConflictError) {
+                console.error(chalk.red(`\n  Conflict: ${error.message}`));
+                syncConflictedCount++;
+                syncConflictedPaths.add(file.path);
+                continue;
+              }
+              throw error;
+            }
+          }
+        } else {
+          spinner.text = `Uploading ${filesToUpload.length} local change(s)...`;
+          for (const file of filesToUpload) {
+            await client.uploadFile(projectId, null, file.path, file.content);
+            writeBaseSnapshot(targetDir, file.path, file.content);
+          }
         }
       }
 
       // Refresh manifest of remote files post-sync (deletions out, new uploads in)
       const newManifest = new Set<string>(remoteFiles.keys());
-      for (const f of filesToUpload) newManifest.add(f.path);
+      for (const f of filesToUpload) {
+        if (!syncConflictedPaths.has(f.path)) newManifest.add(f.path);
+      }
       for (const p of filesDeletedRemote) newManifest.delete(p);
 
-      // Update metadata
+      // Update metadata (preserve previous lastPull on conflicts so unresolved local edits stay protected)
       if (!options.dryRun) {
+        const nowIso = new Date().toISOString();
         writeFileSync(metaPath, JSON.stringify({
           projectId,
           projectName,
-          lastPull: new Date().toISOString(),
-          lastSync: new Date().toISOString(),
+          lastPull: syncConflictedCount > 0 && lastPullIso ? lastPullIso : nowIso,
+          lastSync: nowIso,
           remoteManifest: Array.from(newManifest).sort()
         }, null, 2));
       }
 
       if (options.dryRun) {
         spinner.succeed(`Dry-run sync "${projectName}" (no changes applied)`);
+      } else if (syncConflictedCount > 0) {
+        spinner.warn(`Synced "${projectName}" with ${syncConflictedCount} conflict(s)`);
+        process.exitCode = EXIT.CONFLICT;
       } else {
         spinner.succeed(`Synced "${projectName}"`);
       }
 
       // Summary
       console.log(chalk.dim(`  ${icon('↓', '<')} ${filesUpdatedLocally.length} pulled from remote`));
-      console.log(chalk.dim(`  ${icon('↑', '>')} ${filesToUpload.length} pushed to remote`));
+      if (options.ot && !options.dryRun) {
+        const parts: string[] = [`${syncOtCount} via OT`];
+        if (syncMergedCount > 0) parts.push(`${syncMergedCount} 3-way merged`);
+        if (syncUploadFallbackCount > 0) parts.push(`${syncUploadFallbackCount} uploaded`);
+        if (syncConflictedCount > 0) parts.push(`${syncConflictedCount} conflicted`);
+        console.log(chalk.dim(`  ${icon('↑', '>')} ${filesToUpload.length} pushed to remote (${parts.join(', ')})`));
+      } else {
+        console.log(chalk.dim(`  ${icon('↑', '>')} ${filesToUpload.length} pushed to remote`));
+      }
       if (filesDeletedRemote.length > 0) {
         console.log(chalk.dim(`  ${icon('✖', '-')} ${filesDeletedRemote.length} deleted on remote`));
       }
@@ -3009,7 +3427,7 @@ const HELP_GROUPS: [string, string[]][] = [
   ['Account:', ['auth', 'logout']],
   ['Projects:', ['list', 'info', 'project']],
   ['Sync:', ['pull', 'push', 'sync', 'diff']],
-  ['Files:', ['download', 'upload', 'delete', 'rename', 'zip']],
+  ['Files:', ['download', 'upload', 'edit', 'delete', 'rename', 'zip']],
   ['Build:', ['compile', 'pdf', 'output']],
   ['Review:', ['comments', 'changes']],
   ['Settings:', ['config', 'ignored']],

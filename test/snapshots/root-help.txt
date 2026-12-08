@@ -29,6 +29,7 @@ Sync:
 Files:
   download [options] <file> [project]                Download a single file from project
   upload [options] <file> [project]                  Upload a file to a project
+  edit [options] <file> [project]                    Edit a text document via real-time OT (non-upload)
   delete|rm [options] <file> [project]               Delete a file or folder from a project
   rename|mv [options] <oldname> <newname> [project]  Rename or move a file or folder in a project
   zip [options] [project]                            Download project as zip archive

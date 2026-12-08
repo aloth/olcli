@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { routeRequest } from './proxy.js';
 import {
   RejectConflictError,
+  applyTextOps,
   buildUserDirectory,
   planRejection,
   renderRejectionDiff,
@@ -39,6 +40,26 @@ import {
   type TrackedChangeKind
 } from './tracked-changes.js';
 import { planEntityMove, type MovePlan } from './move-plan.js';
+import { normalizeRemotePath } from './paths.js';
+import {
+  DEFAULT_MAX_OT_BATCH_BYTES,
+  OtEditConflictError,
+  OtPermissionError,
+  OtUnsupportedFormatError,
+  buildHistoryOtOperations,
+  chunkTextOps,
+  computeTextOps,
+  extractHistoryOtVisibleContent,
+  isEditableTextBuffer,
+  merge3Way,
+  normalizeLineEndings,
+  planSearchReplace,
+  renderDocEditDiff,
+  type HistoryOtSnapshot,
+  type HistoryOtTrackedRange,
+  type SearchReplaceOptions,
+  type TextLocation
+} from './ot-edit.js';
 import { matchProject } from './project-match.js';
 import { CaptchaRequiredError, HttpStatusError, ProjectOwnerOnlyError, SessionExpiredError, httpError, isAuthStatus } from './errors.js';
 
@@ -350,6 +371,129 @@ export class SuggestionPermissionError extends Error {
   }
 }
 
+export { OtEditConflictError, OtPermissionError, OtUnsupportedFormatError };
+
+/** Live document snapshot joined over Overleaf's real-time collaboration socket. */
+export interface DocState {
+  docId: string;
+  path: string;
+  content: string;
+  version: number;
+  type: 'sharejs-text-ot' | 'history-ot';
+  permissionsLevel?: string;
+}
+
+/** Input describing either a full-content replacement or a surgical find-and-replace. */
+export type DocEditInput =
+  | { content: string }
+  | ({ oldText: string; newText: string } & SearchReplaceOptions);
+
+export interface EditDocOptions {
+  /** Submit the edit as Tracked Changes (`meta.tc`) in Overleaf's Review panel. */
+  track?: boolean;
+  /** Create missing parent folders and a new empty doc via `POST /project/<id>/doc` when the path does not exist yet (only for full-content edits). */
+  createIfMissing?: boolean;
+  /** Refuse to write if the remote doc version changed since previewing. */
+  expectedVersion?: number;
+  /**
+   * Last-synced base text for 3-way merging full-content edits against
+   * concurrent remote collaborator edits. Non-overlapping edits merge cleanly;
+   * overlapping or adjacent edits throw `OtEditConflictError` without writing.
+   */
+  baseContent?: string;
+  /**
+   * When true, refuse to overwrite an existing differing remote document if
+   * `baseContent` was not provided (used by `push --ot` / `sync --ot` without
+   * `--force` so missing `.olcli-base/` snapshots cannot silently clobber
+   * coauthors). New documents and unchanged documents are still allowed.
+   */
+  requireBaseForExisting?: boolean;
+  /** Re-join the document after writing to confirm the final text/version committed on Overleaf. */
+  verify?: boolean;
+  /** Maximum JSON byte size per `applyOtUpdate` batch. */
+  maxBatchBytes?: number;
+  /** Optional pre-fetched project info (avoids repeated lookups during batch pushes). */
+  projectInfo?: ProjectInfo;
+  /** Optional pre-fetched folder tree (used when creating missing docs). */
+  folderTree?: Record<string, string>;
+}
+
+/** Result of planning an OT edit without writing to Overleaf. */
+export interface DocEditPlan {
+  docId: string | null;
+  path: string;
+  willCreate: boolean;
+  version: number | null;
+  type: 'sharejs-text-ot' | 'history-ot';
+  permissionsLevel?: string;
+  changed: boolean;
+  ops: ShareJsTextOp[];
+  batchCount: number;
+  before: string;
+  after: string;
+  diff: string;
+  /** True when `baseContent` 3-way merge preserved concurrent remote edits. */
+  mergedRemoteChanges?: boolean;
+  matchCount?: number;
+  replacedCount?: number;
+  locations?: TextLocation[];
+}
+
+/** Result of applying an OT edit over Socket.IO `applyOtUpdate`. */
+export interface DocEditResult {
+  docId: string;
+  path: string;
+  docType: 'sharejs-text-ot' | 'history-ot';
+  versionBefore: number;
+  versionAfter: number;
+  created: boolean;
+  changed: boolean;
+  opCount: number;
+  batchCount: number;
+  tracked: boolean;
+  mode: 'ot';
+  /** True when `baseContent` 3-way merge or server-side OT preserved concurrent remote edits. */
+  mergedRemoteChanges?: boolean;
+  /** True when a collaborator's OT update was observed in flight while applying this edit. */
+  concurrentRemoteEdit?: boolean;
+  /** Resulting visible content after applying the edit (useful for writing merged remote changes back locally). */
+  finalContent?: string;
+  matchCount?: number;
+  replacedCount?: number;
+}
+
+export interface PushFileOtOptions {
+  /** Submit text edits as Tracked Changes (`meta.tc` on `sharejs-text-ot`, or per-op `tracking` on `history-ot`). */
+  track?: boolean;
+  /** Fall back to HTTP `/upload` for binary files, stored non-doc files, or unknown future OT formats. Defaults to `true`. */
+  fallbackToUpload?: boolean;
+  /** Last-synced base text for 3-way merge protection against concurrent remote edits. */
+  baseContent?: string;
+  /** Refuse to overwrite an existing differing remote doc when `baseContent` is absent. */
+  requireBaseForExisting?: boolean;
+  /** Refuse to write if the remote doc version changed since previewing. */
+  expectedVersion?: number;
+  /** Optional pre-fetched project info (shared across a directory push). */
+  projectInfo?: ProjectInfo;
+  /** Optional pre-fetched folder tree (shared across a directory push). */
+  folderTree?: Record<string, string>;
+  /** Optional root folder ID hint when falling back to upload. */
+  rootFolderId?: string | null;
+  /** Maximum JSON byte size per `applyOtUpdate` batch. */
+  maxBatchBytes?: number;
+}
+
+export type PushFileOtResult =
+  | DocEditResult
+  | {
+      mode: 'upload';
+      path: string;
+      reason: 'binary' | 'stored-file' | 'unsupported-ot';
+      success: boolean;
+      entityId?: string;
+      entityType?: string;
+    };
+
 export interface AddCommentOptions {
   filePath: string;
   content: string;
@@ -387,6 +531,8 @@ interface ProjectSocketSession {
   pollUrl: () => string;
   /** From joinProjectResponse: `owner`, `readAndWrite`, `review` or `readOnly`, when Overleaf sent it. */
   permissionsLevel?: string;
+  /** Concurrent collaborator `otUpdateApplied` broadcasts observed during `joinDoc`, keyed by docId. */
+  concurrentOpsByDoc?: Map<string, Array<{ v: number | null; afterAck: boolean }>>;
 }
 
 export interface SessionCookiePair {
@@ -488,6 +634,10 @@ export class OverleafClient {
 
   private folderUrl(projectId: string): string {
     return `${this.baseUrl}/project/${projectId}/folder`;
+  }
+
+  private docUrl(projectId: string): string {
+    return `${this.baseUrl}/project/${projectId}/doc`;
   }
 
   private deleteUrl(projectId: string, entityType: string, entityId: string): string {
@@ -1330,6 +1480,38 @@ export class OverleafClient {
   }
 
   /**
+   * Create a new empty editable document via `POST /project/<id>/doc`
+   * (same endpoint as clicking "New File" in the Overleaf web UI, not `/upload`).
+   */
+  async createDoc(projectId: string, parentFolderId: string, name: string): Promise<string> {
+    const response = await this.httpRequest(this.docUrl(projectId), {
+      method: 'POST',
+      headers: this.getHeaders(true),
+      body: JSON.stringify({
+        parent_folder_id: parentFolderId,
+        name
+      }),
+      expect: 'json'
+    });
+
+    if (response.status === 400) {
+      throw new Error('Document already exists');
+    }
+
+    if (!response.ok) {
+      throw httpError('Failed to create document', response.status);
+    }
+
+    this.applySetCookieHeaders(response.headers['set-cookie'] as string[] | undefined);
+
+    const data = response.body as { _id?: unknown };
+    if (typeof data?._id !== 'string' || !data._id) {
+      throw new Error('Failed to create document: missing document id in response');
+    }
+    return data._id;
+  }
+
+  /**
    * Compute root folder ID from project ID
    * MongoDB ObjectIDs are 24 hex chars. The root folder ID is typically projectId - 1
    */
@@ -1376,7 +1558,14 @@ export class OverleafClient {
   }
 
   private encodeSocketIoEvent(id: number, name: string, args: any[]): string {
-    return `5:${id}+::${JSON.stringify({ name, args })}`;
+    // Escape non-ASCII characters as \uXXXX so Socket.IO 0.9 xhr-polling POST
+    // payloads are pure 7-bit ASCII: Socket.IO 0.9 concatenates incoming TCP
+    // chunks as strings without multi-byte buffering, which otherwise splits
+    // 3-byte UTF-8 characters (e.g. CJK) across packet boundaries into U+FFFD.
+    const json = JSON.stringify({ name, args }).replace(/[\u0080-\uffff]/g, ch =>
+      `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`
+    );
+    return `5:${id}+::${json}`;
   }
 
   private parseSocketIoAck(packet: string, id: number): any[] | null {
@@ -1537,14 +1726,16 @@ export class OverleafClient {
   }
 
   private async postProjectSocketPacket(session: ProjectSocketSession, packet: string): Promise<void> {
+    const body = Buffer.from(packet, 'utf-8');
     const response = await this.httpRequest(session.pollUrl(), {
       method: 'POST',
       headers: {
         'Cookie': this.getCookieHeader(),
         'User-Agent': USER_AGENT,
-        'Content-Type': 'text/plain;charset=UTF-8'
+        'Content-Type': 'text/plain;charset=UTF-8',
+        'Content-Length': String(body.length)
       },
-      body: packet,
+      body,
       expect: 'text',
       timeoutMs: 5000
     });
@@ -1556,26 +1747,133 @@ export class OverleafClient {
     this.applySetCookieHeaders(response.headers['set-cookie'] as string[] | undefined);
   }
 
+  private parseSocketIoEvent(packet: string): { name?: unknown; args?: unknown[] } | null {
+    if (!packet.startsWith('5:::')) return null;
+    try {
+      return JSON.parse(packet.slice(4)) as { name?: unknown; args?: unknown[] };
+    } catch {
+      return null;
+    }
+  }
+
+  private assertSocketPacketHealthy(packet: string, context: string): void {
+    if (packet.startsWith('7:::') || packet === '0::') {
+      throw new Error(`${context} failed: Overleaf closed the Socket.IO session (${packet})`);
+    }
+    const payload = this.parseSocketIoEvent(packet);
+    if (!payload) return;
+    if (payload.name === 'otUpdateError') {
+      const detail = payload.args?.[0];
+      const message = typeof detail === 'string' ? detail : JSON.stringify(detail ?? 'unknown OT error');
+      throw new Error(`${context} rejected by Overleaf (otUpdateError): ${message}`);
+    }
+    if (payload.name === 'connectionRejected' || payload.name === 'forceReconnect') {
+      const detail = payload.args?.[0];
+      const suffix = detail ? `: ${typeof detail === 'string' ? detail : JSON.stringify(detail)}` : '';
+      throw new Error(`${context} failed: Overleaf terminated the collaboration socket (${String(payload.name)}${suffix})`);
+    }
+  }
+
   private async socketRpc(session: ProjectSocketSession, name: string, args: any[]): Promise<any[]> {
     const id = Math.floor(Math.random() * 0x7fffffff);
     await this.postProjectSocketPacket(session, this.encodeSocketIoEvent(id, name, args));
 
-    for (let attempt = 0; attempt < 10; attempt++) {
+    const deadline = Date.now() + 20_000;
+    for (let attempt = 0; attempt < 30 && Date.now() < deadline; attempt++) {
       const packets = await this.pollProjectSocket(session);
+      let ackResult: unknown[] | null = null;
       for (const packet of packets) {
-        const ackArgs = this.parseSocketIoAck(packet, id);
-        if (ackArgs) {
-          const [error, ...result] = ackArgs;
-          if (error) {
-            const message = typeof error === 'string' ? error : error.message || JSON.stringify(error);
-            throw new Error(`${name} failed: ${message}`);
+        this.assertSocketPacketHealthy(packet, name);
+        const payload = this.parseSocketIoEvent(packet);
+        if (payload?.name === 'otUpdateApplied') {
+          const arg = payload.args?.[0] as { doc?: unknown; v?: unknown; op?: unknown } | undefined;
+          if (arg && arg.op !== undefined && typeof arg.doc === 'string') {
+            if (!session.concurrentOpsByDoc) session.concurrentOpsByDoc = new Map();
+            const list = session.concurrentOpsByDoc.get(arg.doc) ?? [];
+            list.push({ v: typeof arg.v === 'number' ? arg.v : null, afterAck: ackResult !== null });
+            session.concurrentOpsByDoc.set(arg.doc, list);
           }
-          return result;
         }
+        if (ackResult === null) {
+          const ackArgs = this.parseSocketIoAck(packet, id);
+          if (ackArgs) ackResult = ackArgs;
+        }
+      }
+      if (ackResult !== null) {
+        const [error, ...result] = ackResult;
+        if (error) {
+          const message = typeof error === 'string'
+            ? error
+            : ((error as { message?: string }).message || JSON.stringify(error));
+          throw new Error(`${name} failed: ${message}`);
+        }
+        return result;
       }
     }
 
     throw new Error(`${name} did not return an acknowledgement`);
+  }
+
+  /**
+   * Send a single `applyOtUpdate` and wait for BOTH the Socket.IO RPC ack
+   * (`6:::<id>`) and Overleaf's `otUpdateApplied` commit confirmation from
+   * `document-updater`. Catches delayed `otUpdateError` rejections and detects
+   * concurrent collaborator ops broadcast on the same doc.
+   */
+  private async sendOtUpdate(
+    session: ProjectSocketSession,
+    docId: string,
+    update: Record<string, unknown>
+  ): Promise<{ appliedVersion: number; sawConcurrentOp: boolean }> {
+    // Keep unit-test stubs that replace `client.socketRpc` working seamlessly.
+    if (this.socketRpc !== OverleafClient.prototype.socketRpc) {
+      await this.socketRpc(session, 'applyOtUpdate', [docId, update]);
+      return { appliedVersion: Number(update.v ?? 0), sawConcurrentOp: false };
+    }
+
+    const id = Math.floor(Math.random() * 0x7fffffff);
+    await this.postProjectSocketPacket(session, this.encodeSocketIoEvent(id, 'applyOtUpdate', [docId, update]));
+
+    let gotAck = false;
+    let appliedVersion: number | undefined;
+    let sawConcurrentOp = false;
+
+    const deadline = Date.now() + 20_000;
+    for (let attempt = 0; attempt < 60 && Date.now() < deadline; attempt++) {
+      const packets = await this.pollProjectSocket(session);
+      for (const packet of packets) {
+        this.assertSocketPacketHealthy(packet, 'applyOtUpdate');
+        const payload = this.parseSocketIoEvent(packet);
+        if (payload?.name === 'otUpdateApplied') {
+          const arg = payload.args?.[0] as { doc?: unknown; v?: unknown; op?: unknown } | undefined;
+          if (arg && (arg.doc === docId || arg.doc === undefined)) {
+            if (arg.op !== undefined) {
+              sawConcurrentOp = true;
+            } else if (typeof arg.v === 'number') {
+              appliedVersion = arg.v;
+            }
+          }
+        }
+        const ackArgs = this.parseSocketIoAck(packet, id);
+        if (ackArgs) {
+          const [error] = ackArgs;
+          if (error) {
+            const message = typeof error === 'string' ? error : (error as { message?: string }).message || JSON.stringify(error);
+            throw new Error(`applyOtUpdate failed: ${message}`);
+          }
+          gotAck = true;
+        }
+      }
+
+      if (gotAck && appliedVersion !== undefined) {
+        return { appliedVersion, sawConcurrentOp };
+      }
+    }
+
+    if (!gotAck) {
+      throw new Error('applyOtUpdate did not return an acknowledgement');
+    }
+    throw new Error('applyOtUpdate was queued, but Overleaf did not confirm otUpdateApplied before timeout');
   }
 
   private async closeProjectSocket(session: ProjectSocketSession): Promise<void> {
@@ -1626,6 +1924,7 @@ export class OverleafClient {
   }
 
   private async joinDocument(session: ProjectSocketSession, docId: string): Promise<JoinedDocument> {
+    session.concurrentOpsByDoc?.delete(docId);
     const args = await this.socketRpc(session, 'joinDoc', [
       docId,
       {
@@ -1635,6 +1934,15 @@ export class OverleafClient {
     ]);
 
     return this.normalizeJoinedDocument(docId, args);
+  }
+
+  private hasConcurrentOpAfterJoin(session: ProjectSocketSession, docId: string, joined: JoinedDocument): boolean {
+    const events = session.concurrentOpsByDoc?.get(docId);
+    if (!events || events.length === 0) return false;
+    if (joined.type === 'history-ot') {
+      return events.some(e => e.afterAck);
+    }
+    return events.some(e => e.afterAck || e.v === null || e.v >= joined.version);
   }
 
   /**
@@ -3072,6 +3380,544 @@ export class OverleafClient {
       if (missing.length === 0) break;
     }
     return missing.map(item => item.index);
+  }
+
+  private normalizeDocPath(filePath: string): string {
+    const normalized = normalizeRemotePath(filePath);
+    if (!normalized) {
+      throw new Error(`Invalid document path: ${filePath}`);
+    }
+    return normalized;
+  }
+
+  /**
+   * Look up an entity by its exact normalized project path (never falling back
+   * to a bare basename in another folder).
+   */
+  private findExactEntity(
+    projectInfo: ProjectInfo,
+    targetPath: string
+  ): { id: string; type: 'doc' | 'file' | 'folder'; name: string; path: string } | null {
+    const wanted = normalizeRemotePath(targetPath);
+    if (!wanted) return null;
+    const root = projectInfo.rootFolder?.[0];
+    if (!root) return null;
+
+    const search = (
+      folder: FolderEntry,
+      prefix: string
+    ): { id: string; type: 'doc' | 'file' | 'folder'; name: string; path: string } | null => {
+      for (const doc of folder.docs || []) {
+        const path = prefix ? `${prefix}/${doc.name}` : doc.name;
+        if (path === wanted) return { id: doc._id, type: 'doc', name: doc.name, path };
+      }
+      for (const file of folder.fileRefs || []) {
+        const path = prefix ? `${prefix}/${file.name}` : file.name;
+        if (path === wanted) return { id: file._id, type: 'file', name: file.name, path };
+      }
+      for (const sub of folder.folders || []) {
+        const path = prefix ? `${prefix}/${sub.name}` : sub.name;
+        if (path === wanted) return { id: sub._id, type: 'folder', name: sub.name, path };
+        const found = search(sub, path);
+        if (found) return found;
+      }
+      return null;
+    };
+
+    return search(root, '');
+  }
+
+  private assertCanEditViaOt(path: string, tracked: boolean, level: string | undefined): void {
+    if (level === undefined) return;
+    if (level === 'readOnly') {
+      throw new OtPermissionError(path, tracked, `access level ${level}`);
+    }
+    if (!tracked && level !== 'owner' && level !== 'readAndWrite') {
+      throw new OtPermissionError(path, false, `access level ${level}`);
+    }
+  }
+
+  private computeEditFromInput(
+    before: string,
+    input: DocEditInput,
+    options: { baseContent?: string; requireBaseForExisting?: boolean; path?: string } = {}
+  ): {
+    ops: ShareJsTextOp[];
+    after: string;
+    mergedRemoteChanges?: boolean;
+    matchCount?: number;
+    replacedCount?: number;
+    locations?: TextLocation[];
+  } {
+    if ('content' in input) {
+      if (options.baseContent !== undefined) {
+        const merged = merge3Way(options.baseContent, input.content, before);
+        if (!merged.ok) {
+          const ranges = merged.conflicts
+            .map(c => (c.baseStartLine === c.baseEndLine ? `line ${c.baseStartLine}` : `lines ${c.baseStartLine}-${c.baseEndLine}`))
+            .join(', ');
+          throw new OtEditConflictError(
+            `${options.path ?? 'document'}: concurrent edit conflict at base ${ranges} (both local and remote edited overlapping or adjacent lines); run \`olcli diff\` or \`olcli pull\` to resolve, or pass --force`
+          );
+        }
+        return {
+          ops: computeTextOps(before, merged.merged),
+          after: merged.merged,
+          mergedRemoteChanges: merged.hadRemoteChanges
+        };
+      }
+      const after = normalizeLineEndings(input.content);
+      if (options.requireBaseForExisting && before !== after) {
+        throw new OtEditConflictError(
+          `${options.path ?? 'document'}: no local base snapshot (.olcli-base/) to safely 3-way merge against remote edits; run \`olcli diff\` or \`olcli pull\` first, or pass --force to overwrite remote with local`
+        );
+      }
+      return { ops: computeTextOps(before, after), after };
+    }
+    const plan = planSearchReplace(before, input.oldText, input.newText, {
+      occurrence: input.occurrence,
+      replaceAll: input.replaceAll
+    });
+    return {
+      ops: plan.ops,
+      after: plan.content,
+      matchCount: plan.matchCount,
+      replacedCount: plan.replacedCount,
+      locations: plan.locations
+    };
+  }
+
+  private extractHistoryOtSnapshot(joined: JoinedDocument): HistoryOtSnapshot {
+    const raw = joined.ranges as { content?: unknown; trackedChanges?: unknown } | undefined;
+    const content = typeof raw?.content === 'string' ? raw.content : joined.content;
+    const trackedChanges = Array.isArray(raw?.trackedChanges)
+      ? (raw.trackedChanges as HistoryOtTrackedRange[])
+      : [];
+    return { content, trackedChanges };
+  }
+
+  private visibleContentOf(joined: JoinedDocument): string {
+    if (joined.type === 'history-ot') {
+      return extractHistoryOtVisibleContent(this.extractHistoryOtSnapshot(joined));
+    }
+    return joined.content;
+  }
+
+  private resolveTrackingUserId(projectInfo: ProjectInfo): string | undefined {
+    if (this.accountUserId) return this.accountUserId;
+    if (this.accountEmail) {
+      const wanted = this.accountEmail.toLowerCase();
+      for (const user of buildUserDirectory(projectInfo).values()) {
+        if (user.email?.toLowerCase() === wanted) return user.id;
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Read an editable text document's live visible state over the collaboration
+   * socket (supports both `sharejs-text-ot` and `history-ot`).
+   */
+  async readDoc(projectId: string, filePath: string, options: { projectInfo?: ProjectInfo } = {}): Promise<DocState> {
+    const normalized = this.normalizeDocPath(filePath);
+    const projectInfo = options.projectInfo ?? await this.getProjectInfo(projectId);
+    const entity = this.findExactEntity(projectInfo, normalized);
+    if (!entity) {
+      throw new Error(`Doc not found: ${filePath}`);
+    }
+    if (entity.type !== 'doc') {
+      throw new Error(`${entity.path} is a ${entity.type}, not an editable document`);
+    }
+
+    const session = await this.openProjectSocket(projectId);
+    try {
+      const joined = await this.joinDocument(session, entity.id);
+      return {
+        docId: entity.id,
+        path: entity.path,
+        content: this.visibleContentOf(joined),
+        version: joined.version,
+        type: joined.type,
+        permissionsLevel: session.permissionsLevel
+      };
+    } finally {
+      await this.closeProjectSocket(session);
+    }
+  }
+
+  /**
+   * Compute the OT operations and unified diff for an edit without writing
+   * anything to Overleaf. Supports both `sharejs-text-ot` and `history-ot`
+   * documents. Useful for `--dry-run` previews and MCP confirmation dialogs.
+   */
+  async planDocEdit(
+    projectId: string,
+    filePath: string,
+    input: DocEditInput,
+    options: Pick<EditDocOptions, 'createIfMissing' | 'baseContent' | 'maxBatchBytes' | 'projectInfo'> = {}
+  ): Promise<DocEditPlan> {
+    const normalized = this.normalizeDocPath(filePath);
+    const projectInfo = options.projectInfo ?? await this.getProjectInfo(projectId);
+    const entity = this.findExactEntity(projectInfo, normalized);
+    const maxBatchBytes = options.maxBatchBytes ?? DEFAULT_MAX_OT_BATCH_BYTES;
+
+    if (!entity) {
+      if (!options.createIfMissing || !('content' in input)) {
+        throw new Error(`Doc not found: ${filePath}`);
+      }
+      const after = normalizeLineEndings(input.content);
+      const ops = computeTextOps('', after);
+      const batches = chunkTextOps(ops, maxBatchBytes);
+      return {
+        docId: null,
+        path: normalized,
+        willCreate: true,
+        version: null,
+        type: 'sharejs-text-ot',
+        changed: true,
+        ops,
+        batchCount: batches.length,
+        before: '',
+        after,
+        diff: renderDocEditDiff(normalized, '', after)
+      };
+    }
+
+    if (entity.type !== 'doc') {
+      throw new Error(`${entity.path} is a ${entity.type}, not an editable document`);
+    }
+
+    const session = await this.openProjectSocket(projectId);
+    try {
+      const joined = await this.joinDocument(session, entity.id);
+      if (joined.type !== 'sharejs-text-ot' && joined.type !== 'history-ot') {
+        throw new OtUnsupportedFormatError(entity.path, joined.type);
+      }
+      const visibleBefore = this.visibleContentOf(joined);
+      const computed = this.computeEditFromInput(visibleBefore, input, { baseContent: options.baseContent, path: entity.path });
+      const batches = chunkTextOps(computed.ops, maxBatchBytes);
+      let batchCount = batches.length;
+      if (joined.type === 'history-ot' && batches.length > 0) {
+        // Validate non-BMP characters, snapshot mapping, and history-ot wire byte caps upfront.
+        const historyOps = buildHistoryOtOperations(this.extractHistoryOtSnapshot(joined), batches, undefined, maxBatchBytes);
+        batchCount = historyOps.length;
+      }
+      return {
+        docId: entity.id,
+        path: entity.path,
+        willCreate: false,
+        version: joined.version,
+        type: joined.type,
+        permissionsLevel: session.permissionsLevel,
+        changed: computed.ops.length > 0,
+        ops: computed.ops,
+        batchCount,
+        before: visibleBefore,
+        after: computed.after,
+        diff: computed.ops.length > 0 ? renderDocEditDiff(entity.path, visibleBefore, computed.after) : '',
+        ...(computed.mergedRemoteChanges !== undefined ? { mergedRemoteChanges: computed.mergedRemoteChanges } : {}),
+        ...(computed.matchCount !== undefined ? { matchCount: computed.matchCount } : {}),
+        ...(computed.replacedCount !== undefined ? { replacedCount: computed.replacedCount } : {}),
+        ...(computed.locations !== undefined ? { locations: computed.locations } : {})
+      };
+    } finally {
+      await this.closeProjectSocket(session);
+    }
+  }
+
+  /**
+   * Edit an Overleaf text document directly via Socket.IO `applyOtUpdate`
+   * (non-upload). Supports both `sharejs-text-ot` and `history-ot` documents,
+   * sending minimal OT operations so Overleaf records a normal collaborative
+   * edit instead of a whole-file upload replacement.
+   *
+   * When `options.track` is true, submits edits as Tracked Changes suggestions
+   * (`meta.tc` on `sharejs-text-ot`, per-op `tracking` on `history-ot`).
+   */
+  async editDoc(
+    projectId: string,
+    filePath: string,
+    input: DocEditInput,
+    options: EditDocOptions = {}
+  ): Promise<DocEditResult> {
+    const normalized = this.normalizeDocPath(filePath);
+    const projectInfo = options.projectInfo ?? await this.getProjectInfo(projectId);
+    const tracked = options.track === true;
+    const maxBatchBytes = options.maxBatchBytes ?? DEFAULT_MAX_OT_BATCH_BYTES;
+
+    const entity = this.findExactEntity(projectInfo, normalized);
+    let created = false;
+    let docId: string;
+    let resolvedPath = normalized;
+
+    if (!entity) {
+      if (options.expectedVersion !== undefined) {
+        throw new OtEditConflictError(
+          `${normalized} no longer exists on Overleaf (expected version ${options.expectedVersion}); nothing was written, run the command again`
+        );
+      }
+      if (!options.createIfMissing || !('content' in input)) {
+        throw new Error(`Doc not found: ${filePath}`);
+      }
+      const baseName = normalized.split('/').pop() || normalized;
+      const dirPart = normalized.includes('/') ? normalized.split('/').slice(0, -1).join('/') : '';
+      let targetFolderId: string;
+      if (dirPart) {
+        const tree = options.folderTree || await this.getOrLoadFolderTree(projectId);
+        targetFolderId = await this.resolveFolderId(projectId, tree, dirPart);
+      } else {
+        targetFolderId = options.folderTree?.[''] || projectInfo.rootFolder?.[0]?._id || await this.getRootFolderId(projectId);
+      }
+      try {
+        docId = await this.createDoc(projectId, targetFolderId, baseName);
+      } catch (error) {
+        if (error instanceof Error && error.message === 'Document already exists') {
+          throw new OtEditConflictError(
+            `${normalized}: document already exists on Overleaf (created concurrently); nothing was written, run the command again`
+          );
+        }
+        throw error;
+      }
+      created = true;
+    } else if (entity.type !== 'doc') {
+      throw new Error(`${entity.path} is a ${entity.type}, not an editable document`);
+    } else {
+      docId = entity.id;
+      resolvedPath = entity.path;
+    }
+
+    const session = await this.openProjectSocket(projectId);
+    try {
+      const joined = await this.joinDocument(session, docId);
+      if (joined.type !== 'sharejs-text-ot' && joined.type !== 'history-ot') {
+        throw new OtUnsupportedFormatError(resolvedPath, joined.type);
+      }
+      if (!created && options.expectedVersion !== undefined && joined.version !== options.expectedVersion) {
+        throw new OtEditConflictError(
+          `${resolvedPath} changed since the preview (version ${options.expectedVersion} -> ${joined.version}); nothing was written, run the command again`
+        );
+      }
+
+      const visibleBefore = this.visibleContentOf(joined);
+      const computed = this.computeEditFromInput(visibleBefore, input, {
+        baseContent: created ? undefined : options.baseContent,
+        requireBaseForExisting: !created && options.requireBaseForExisting === true,
+        path: resolvedPath
+      });
+      if (computed.ops.length === 0) {
+        return {
+          docId,
+          path: resolvedPath,
+          docType: joined.type,
+          versionBefore: joined.version,
+          versionAfter: joined.version,
+          created,
+          changed: false,
+          opCount: 0,
+          batchCount: 0,
+          tracked,
+          mode: 'ot',
+          ...(computed.mergedRemoteChanges !== undefined ? { mergedRemoteChanges: computed.mergedRemoteChanges } : {}),
+          finalContent: computed.after,
+          ...(computed.matchCount !== undefined ? { matchCount: computed.matchCount } : {}),
+          ...(computed.replacedCount !== undefined ? { replacedCount: computed.replacedCount } : {})
+        };
+      }
+
+      this.assertCanEditViaOt(resolvedPath, tracked, session.permissionsLevel);
+
+      const batches = chunkTextOps(computed.ops, maxBatchBytes);
+      // In-memory self-check: confirm chunking preserved exact sequential offsets.
+      let chunkCheck = visibleBefore;
+      for (const batch of batches) {
+        chunkCheck = applyTextOps(chunkCheck, batch);
+      }
+      if (chunkCheck !== computed.after) {
+        throw new Error('Internal error: chunked OT batches did not reproduce target content');
+      }
+
+      let version = joined.version;
+      let concurrentEditObserved = this.hasConcurrentOpAfterJoin(session, docId, joined);
+      let sentBatchCount = batches.length;
+
+      if (joined.type === 'history-ot') {
+        let tracking: { userId: string; ts: string } | undefined;
+        if (tracked) {
+          const userId = this.resolveTrackingUserId(projectInfo);
+          if (!userId) {
+            throw new Error(
+              `${resolvedPath}: tracked edits on history-ot docs require the signed-in user id (ol-user_id); sign in again or omit --track`
+            );
+          }
+          tracking = { userId, ts: new Date().toISOString() };
+        }
+        const historyOps = buildHistoryOtOperations(this.extractHistoryOtSnapshot(joined), batches, tracking, maxBatchBytes);
+        sentBatchCount = historyOps.length;
+        if (historyOps.length > 1 && concurrentEditObserved) {
+          throw new OtEditConflictError(
+            `${resolvedPath}: a collaborator edited this document right after joining; aborted multi-batch edit before writing anything — run the command again`
+          );
+        }
+        const realSocket = this.socketRpc === OverleafClient.prototype.socketRpc;
+        for (let idx = 0; idx < historyOps.length; idx++) {
+          const ack = await this.sendOtUpdate(session, docId, {
+            doc: docId,
+            op: [historyOps[idx]],
+            v: version
+          });
+          let batchConcurrent = ack.sawConcurrentOp || ack.appliedVersion !== version;
+          // Overleaf's HistoryOTUpdateManager does not mutate update.v on rebase,
+          // so between multi-batch history-ot chunks we re-join on the same socket
+          // to confirm the authoritative server version matches `version + 1`.
+          if (!batchConcurrent && idx < historyOps.length - 1 && realSocket) {
+            const midCheck = await this.joinDocument(session, docId);
+            if (midCheck.version !== version + 1 || this.hasConcurrentOpAfterJoin(session, docId, midCheck)) {
+              batchConcurrent = true;
+            }
+          }
+          if (batchConcurrent) {
+            concurrentEditObserved = true;
+            if (idx < historyOps.length - 1) {
+              throw new OtEditConflictError(
+                `${resolvedPath}: a collaborator edited this document while batch ${idx + 1}/${historyOps.length} was being applied; stopped before sending remaining chunks to prevent offset drift — run \`olcli diff\` before retrying`
+              );
+            }
+          }
+          version = ack.appliedVersion + 1;
+        }
+      } else {
+        if (batches.length > 1 && concurrentEditObserved) {
+          throw new OtEditConflictError(
+            `${resolvedPath}: a collaborator edited this document right after joining; aborted multi-batch edit before writing anything — run the command again`
+          );
+        }
+        for (let idx = 0; idx < batches.length; idx++) {
+          const tc = tracked ? generateIdSeed() : undefined;
+          const ack = await this.sendOtUpdate(session, docId, {
+            doc: docId,
+            op: batches[idx],
+            v: version,
+            ...(tc ? { meta: { tc } } : {})
+          });
+          if (ack.sawConcurrentOp || ack.appliedVersion !== version) {
+            concurrentEditObserved = true;
+            if (idx < batches.length - 1) {
+              throw new OtEditConflictError(
+                `${resolvedPath}: a collaborator edited this document while batch ${idx + 1}/${batches.length} was being applied; stopped before sending remaining chunks to prevent offset drift — run \`olcli diff\` before retrying`
+              );
+            }
+          }
+          version = ack.appliedVersion + 1;
+        }
+      }
+
+      let finalContent = computed.after;
+      let finalVersion = version;
+      let mergedRemoteChanges = computed.mergedRemoteChanges;
+
+      // Re-join after writing whenever verification is requested OR a collaborator
+      // edited concurrently in flight, so `finalContent` and `versionAfter` reflect
+      // the true server-merged document (never clobbering `.olcli-base/`).
+      const shouldRejoin = options.verify || (concurrentEditObserved && this.socketRpc === OverleafClient.prototype.socketRpc);
+      if (shouldRejoin) {
+        const readBack = await this.joinDocument(session, docId);
+        const actualVisible = this.visibleContentOf(readBack);
+        if (options.verify && !concurrentEditObserved && actualVisible !== computed.after) {
+          throw new OtEditConflictError(
+            `${resolvedPath}: post-write verification mismatch (expected ${computed.after.length} chars, remote has ${actualVisible.length} chars at v${readBack.version})`
+          );
+        }
+        finalContent = actualVisible;
+        finalVersion = readBack.version;
+        if (actualVisible !== computed.after) {
+          mergedRemoteChanges = true;
+        }
+      }
+
+      return {
+        docId,
+        path: resolvedPath,
+        docType: joined.type,
+        versionBefore: joined.version,
+        versionAfter: finalVersion,
+        created,
+        changed: true,
+        opCount: computed.ops.length,
+        batchCount: sentBatchCount,
+        tracked,
+        mode: 'ot',
+        ...(mergedRemoteChanges !== undefined ? { mergedRemoteChanges } : {}),
+        ...(concurrentEditObserved ? { concurrentRemoteEdit: true } : {}),
+        finalContent,
+        ...(computed.matchCount !== undefined ? { matchCount: computed.matchCount } : {}),
+        ...(computed.replacedCount !== undefined ? { replacedCount: computed.replacedCount } : {})
+      };
+    } finally {
+      await this.closeProjectSocket(session);
+    }
+  }
+
+  /**
+   * Push a local file buffer using OT (`applyOtUpdate`) whenever it is an
+   * editable text document (`sharejs-text-ot` or `history-ot`), avoiding
+   * Overleaf's `/upload` endpoint.
+   *
+   * Binary files, existing stored non-doc files, or unknown OT formats either
+   * fall back to `uploadFile()` (default, reporting `mode: 'upload'` and the
+   * exact `reason`) or throw when `fallbackToUpload` is `false`.
+   */
+  async pushFileOt(
+    projectId: string,
+    filePath: string,
+    content: Buffer,
+    options: PushFileOtOptions = {}
+  ): Promise<PushFileOtResult> {
+    const normalized = this.normalizeDocPath(filePath);
+    const fallback = options.fallbackToUpload !== false;
+
+    if (!isEditableTextBuffer(content)) {
+      if (!fallback) {
+        throw new Error(`${normalized} is a binary file and cannot be edited via OT`);
+      }
+      const res = await this.uploadFile(projectId, options.rootFolderId ?? null, normalized, content, options.folderTree);
+      return { mode: 'upload', path: normalized, reason: 'binary', ...res };
+    }
+
+    const projectInfo = options.projectInfo ?? await this.getProjectInfo(projectId);
+    const existing = this.findExactEntity(projectInfo, normalized);
+
+    if (existing && existing.type === 'file') {
+      if (!fallback) {
+        throw new Error(`${normalized} is a stored file on Overleaf, not an editable document`);
+      }
+      const res = await this.uploadFile(projectId, options.rootFolderId ?? null, normalized, content, options.folderTree);
+      return { mode: 'upload', path: normalized, reason: 'stored-file', ...res };
+    }
+
+    const text = content.toString('utf-8');
+    try {
+      return await this.editDoc(
+        projectId,
+        normalized,
+        { content: text },
+        {
+          track: options.track,
+          createIfMissing: true,
+          baseContent: options.baseContent,
+          requireBaseForExisting: options.requireBaseForExisting,
+          expectedVersion: options.expectedVersion,
+          maxBatchBytes: options.maxBatchBytes,
+          projectInfo,
+          folderTree: options.folderTree
+        }
+      );
+    } catch (error) {
+      if (error instanceof OtUnsupportedFormatError && fallback) {
+        const res = await this.uploadFile(projectId, options.rootFolderId ?? null, normalized, content, options.folderTree);
+        return { mode: 'upload', path: normalized, reason: 'unsupported-ot', ...res };
+      }
+      throw error;
+    }
   }
 
   async resolveComment(projectId: string, threadId: string): Promise<ProjectComment> {

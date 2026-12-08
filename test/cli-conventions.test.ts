@@ -104,7 +104,7 @@ test('global-only options are not redeclared by any subcommand', async () => {
 test('every top-level command that is visible has a description of at most 70 characters', async () => {
   const program = await loadProgram();
   const visible = program.commands.filter((c) => !isHidden(c));
-  assert.equal(visible.length, 21, 'the root help budget (docs/CLI-CONVENTIONS.md rule 1)');
+  assert.equal(visible.length, 22, 'the root help budget (docs/CLI-CONVENTIONS.md rule 1)');
   for (const c of visible) assert.ok(c.description().length <= 70, `${c.name()}: ${c.description()}`);
 });
 

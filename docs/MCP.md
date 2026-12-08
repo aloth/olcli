@@ -11,7 +11,8 @@ Tools marked "asks first" change the Overleaf project. Before writing, the serve
 | `list_projects` | List all Overleaf projects |
 | `get_project_info` | Get file tree and metadata for a project |
 | `pull_project` | Download and extract a project to a local directory |
-| `push_file` | Upload a local file to a project; asks first |
+| `push_file` | Push a local file to a project (HTTP upload by default, or Socket.IO OT with `mode: "ot"` and optional `track: true`); asks first |
+| `edit_doc` | Edit a text document via Socket.IO `applyOtUpdate` (non-upload; supports `content`, `local_path`, or surgical `old_text` + `new_text`, plus `track: true` for Tracked Changes); asks first |
 | `compile` | Compile a project and get the PDF URL |
 | `download_pdf` | Compile a project and save the PDF locally |
 | `list_comments` | List review comments (filter: all / open / resolved); with `include_changes` also tracked changes, returned as `{ comments, changes }` |
@@ -51,7 +52,8 @@ The server also tells the client, in its MCP `instructions` and in the descripti
 
 | Tool | The dialog shows |
 |------|------------------|
-| `push_file` | Local file, size, target path in the project, and whether it replaces an existing file. For an existing text document also a diff against the current file on Overleaf |
+| `push_file` | Local file, size, target path in the project, mode (`upload` vs `ot`), and whether it replaces or edits an existing file. With `mode: "ot"`, shows the live OT diff and pins `expectedVersion` so concurrent collaborator edits refuse safely |
+| `edit_doc` | Document path, OT op/batch count, whether tracking is enabled, and the exact unified diff against the live document on Overleaf (with `expectedVersion` / optional `expected_version` conflict guard). Writes nothing if already identical |
 | `delete_entity` | The path that will be deleted and whether it is a doc, a file, or a folder |
 | `rename_entity` | Old and new path (`From` / `To`), whether it is a rename, a move, or both, and any folders the move creates. A taken destination, a missing source, or a folder moved into itself is refused before the dialog |
 | `rename_project` | Old and new project name. If the name does not change, nothing is asked and nothing is written |

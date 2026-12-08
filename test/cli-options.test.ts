@@ -67,7 +67,7 @@ test('no subcommand declares an option that a parent command already declares', 
 // The root help never grows (docs/ROADMAP.md, section 2). 0.16 folds whoami
 // and check into `auth status`, so 21 visible top-level commands. A new one
 // has to replace an existing one or raise this number in review.
-const TOP_LEVEL_BUDGET = 21;
+const TOP_LEVEL_BUDGET = 22;
 
 test('the root help lists at most the budgeted number of commands', async () => {
   const program = await loadProgram();
