@@ -128,6 +128,89 @@ export interface CreatedProject {
   ownerId?: string;
 }
 
+/** A file or folder added, renamed or removed in a {@link ProjectHistoryUpdate}. */
+export interface ProjectHistoryOperation {
+  type: 'add' | 'rename' | 'remove';
+  path: string;
+  /** Where a rename moved the entity. */
+  newPath?: string;
+}
+
+/** One entry of a project's history: edits made close together, grouped the way the History panel shows them. */
+export interface ProjectHistoryUpdate {
+  fromVersion?: number;
+  toVersion?: number;
+  /** When the first and the last edit of the entry were made (ISO 8601). */
+  startedAt?: string;
+  endedAt?: string;
+  /** Who made the edits. `id` is null for an account Overleaf no longer knows. */
+  users: TrackedChangeAuthor[];
+  /** Documents whose text changed. */
+  paths: string[];
+  operations: ProjectHistoryOperation[];
+  /** How the edits were made when not typed in the editor, such as `upload`. */
+  origin?: string;
+}
+
+export interface ListHistoryOptions {
+  /** Return at most this many entries (default: the whole history). */
+  limit?: number;
+}
+
+/**
+ * One entry of `GET /project/<id>/updates` in olcli's shape. Overleaf
+ * publishes no schema for it, so every field is checked, and a missing one is
+ * left out instead of failing the whole listing.
+ */
+function toHistoryUpdate(raw: object): ProjectHistoryUpdate {
+  const update = raw as { fromV?: unknown; toV?: unknown; meta?: unknown; pathnames?: unknown; project_ops?: unknown };
+  const meta = (update.meta && typeof update.meta === 'object' ? update.meta : {}) as {
+    users?: unknown; start_ts?: unknown; end_ts?: unknown; origin?: { kind?: unknown } | null;
+  };
+  const time = (ms: unknown): string | undefined => {
+    if (typeof ms !== 'number') return undefined;
+    const date = new Date(ms);
+    return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+  };
+  const isText = (value: unknown): value is string => typeof value === 'string' && value !== '';
+
+  const users = (Array.isArray(meta.users) ? meta.users : []).map((user): TrackedChangeAuthor => {
+    if (!user || typeof user !== 'object') return { id: null };
+    const { id, email, first_name, last_name } = user as Record<string, unknown>;
+    const name = [first_name, last_name].filter(isText).join(' ').trim();
+    return {
+      id: isText(id) ? id : null,
+      ...(name ? { name } : {}),
+      ...(isText(email) ? { email } : {})
+    };
+  });
+
+  const operations: ProjectHistoryOperation[] = [];
+  for (const op of Array.isArray(update.project_ops) ? update.project_ops : []) {
+    if (isText(op?.add?.pathname)) {
+      operations.push({ type: 'add', path: op.add.pathname });
+    } else if (isText(op?.rename?.pathname)) {
+      operations.push({ type: 'rename', path: op.rename.pathname, ...(isText(op.rename.newPathname) ? { newPath: op.rename.newPathname } : {}) });
+    } else if (isText(op?.remove?.pathname)) {
+      operations.push({ type: 'remove', path: op.remove.pathname });
+    }
+  }
+
+  const startedAt = time(meta.start_ts);
+  const endedAt = time(meta.end_ts);
+  const origin = meta.origin?.kind;
+  return {
+    ...(Number.isInteger(update.fromV) ? { fromVersion: update.fromV as number } : {}),
+    ...(Number.isInteger(update.toV) ? { toVersion: update.toV as number } : {}),
+    ...(startedAt ? { startedAt } : {}),
+    ...(endedAt ? { endedAt } : {}),
+    users,
+    paths: (Array.isArray(update.pathnames) ? update.pathnames : []).filter(isText),
+    operations,
+    ...(isText(origin) ? { origin } : {})
+  };
+}
+
 export interface FolderEntry {
   _id: string;
   name: string;
@@ -2509,6 +2592,51 @@ export class OverleafClient {
 
     const data = response.body as any;
     return data.entities || [];
+  }
+
+  /**
+   * The project's history, newest first, from the endpoint the History panel
+   * reads. Overleaf sends one page at a time and names the next one in
+   * `nextBeforeTimestamp`; despite the name it is a history version, so it is
+   * passed back as `before` unchanged until there are `limit` entries or no
+   * page is left.
+   */
+  async listHistory(projectId: string, options: ListHistoryOptions = {}): Promise<ProjectHistoryUpdate[]> {
+    const { limit } = options;
+    if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) {
+      throw new Error('History limit must be a positive integer');
+    }
+
+    const updates: ProjectHistoryUpdate[] = [];
+    let before: string | undefined;
+    while (limit === undefined || updates.length < limit) {
+      const query = new URLSearchParams();
+      if (limit !== undefined) query.set('min_count', String(limit - updates.length));
+      if (before !== undefined) query.set('before', before);
+      const response = await this.httpRequest(`${this.baseUrl}/project/${projectId}/updates${query.size > 0 ? `?${query}` : ''}`, {
+        headers: this.getHeaders(),
+        expect: 'json'
+      });
+
+      if (!response.ok) {
+        throw httpError('Failed to fetch project history', response.status);
+      }
+
+      this.applySetCookieHeaders(response.headers['set-cookie'] as string[] | undefined);
+
+      const page: unknown[] = Array.isArray(response.body?.updates) ? response.body.updates : [];
+      for (const update of page) {
+        if (update && typeof update === 'object') updates.push(toHistoryUpdate(update));
+      }
+
+      // A page that is empty, or that names itself as the next one, would
+      // otherwise repeat forever.
+      const next = response.body?.nextBeforeTimestamp;
+      if (page.length === 0 || (typeof next !== 'number' && typeof next !== 'string') || String(next) === before) break;
+      before = String(next);
+    }
+
+    return limit === undefined ? updates : updates.slice(0, limit);
   }
 
   /**

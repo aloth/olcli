@@ -1800,7 +1800,7 @@ Examples:
 
 const projectCmd = program
   .command('project')
-  .description('Operate on projects themselves (create, rename, bulk rename)');
+  .description('Operate on projects themselves (create, rename, bulk rename, history)');
 
 projectCmd
   .command('create <name>')
@@ -1974,6 +1974,54 @@ const renameBulkCmd = projectCmd
         applySpinner.succeed(`Renamed ${renamed} project(s)`);
       }
     } catch (error: any) {
+      failWith(spinner, error);
+    }
+  });
+
+projectCmd
+  .command('history [project]')
+  .description('Show who edited a project, when, and which files')
+  .option('-n, --limit <n>', 'Limit number of entries (default: 20)')
+  .option('--json', 'Output as JSON')
+  .option('--cookie <session>', 'Session cookie override')
+  .action(async (project, options) => {
+    const limit = options.limit === undefined ? 20 : Number(options.limit);
+    if (!Number.isInteger(limit) || limit < 1) {
+      usageError(`--limit must be a positive integer (got ${options.limit}).`);
+    }
+
+    const spinner = ora('Fetching history...').start();
+    try {
+      const client = await getClient(options.cookie);
+      const proj = await resolveProject(client, project);
+      const updates = await client.listHistory(proj.id, { limit });
+      spinner.stop();
+
+      if (options.json) {
+        console.log(JSON.stringify(updates, null, 2));
+        return;
+      }
+
+      if (updates.length === 0) {
+        console.log(chalk.yellow('No history found'));
+        return;
+      }
+
+      console.log(chalk.bold(`Found ${updates.length} update(s), newest first:\n`));
+      for (const update of updates) {
+        const time = update.endedAt ?? update.startedAt;
+        const users = update.users.length > 0 ? update.users.map(formatAuthor).join(', ') : 'unknown user';
+        console.log(`${chalk.cyan(time ? new Date(time).toLocaleString() : 'unknown time')}  ${users}${update.origin ? chalk.dim(` (${update.origin})`) : ''}`);
+        for (const path of update.paths) console.log(`  ${path}`);
+        for (const op of update.operations) {
+          if (op.type === 'rename') console.log(`  ${chalk.dim('renamed')} ${op.path}${op.newPath ? ` \u2192 ${op.newPath}` : ''}`);
+          else console.log(`  ${chalk.dim(op.type === 'add' ? 'added' : 'removed')} ${op.path}`);
+        }
+        console.log();
+      }
+
+      setLastProject(proj.id);
+    } catch (error) {
       failWith(spinner, error);
     }
   });

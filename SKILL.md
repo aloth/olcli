@@ -329,6 +329,7 @@ zip arxiv.zip *.tex main.bbl figures/*.pdf
 | `olcli config get-timeout` | Show the configured HTTP timeout |
 | `olcli project rename <newname> [project]` | Rename a project |
 | `olcli project rename-bulk` | Rename many projects by pattern (dry run unless `--yes`) |
+| `olcli project history [project]` | Show who edited the project, when, and which files (`-n`, `--json`) |
 
 ## Tips
 

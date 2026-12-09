@@ -18,7 +18,7 @@ Account:
 Projects:
   list|ls [options]                                  List all projects
   info [options] [project]                           Show project details (by name or ID)
-  project                                            Operate on projects themselves (create, rename, bulk rename)
+  project                                            Operate on projects themselves (create, rename, bulk rename, history)
 
 Sync:
   pull [options] [project] [dir]                     Download project files to local directory
