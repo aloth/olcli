@@ -2,10 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [1.2.0] - 2026-12-09
 
 ### Added
-- **`olcli project history [project]`** - lists a project's edit history, newest first: when each entry was made, who made it, which documents changed and which files were added, renamed or removed, plus the origin when it was not typed in the editor (such as `upload`). `-n, --limit` (default 20) and `--json`. The library method `listHistory(projectId, { limit })` returns the same entries as `ProjectHistoryUpdate[]`. It reads `GET /project/<id>/updates`, the internal endpoint the History panel uses, and follows its `nextBeforeTimestamp` cursor across pages. Read-only; a subcommand of `project`, so the root help does not grow
+- **Project edit history across CLI, MCP, and library (`olcli project history`, MCP `list_history`, `client.listHistory`)** - lists a project's edit history newest first from `GET /project/<id>/updates`, following `nextBeforeTimestamp` cursors across pages: timestamps, versions, authors, modified document paths, added/renamed/removed file operations, and non-editor origins such as `upload`. Available via `olcli project history [project]` (`-n, --limit`, default 20, `--json`), the read-only MCP tool `list_history` (annotated `readOnlyHint: true` with `UNTRUSTED_CONTENT_NOTICE`), and the library method `listHistory(projectId, { limit })` with exported `ProjectHistoryUpdate`, `ProjectHistoryOperation`, and `ListHistoryOptions` types
+
+### Fixed
+- **Uploads and git pushes into existing folders on legacy self-hosted ShareLaTeX/CollabTex instances** ([#74](https://github.com/aloth/olcli/issues/74)) - adds an explicit legacy Socket.IO 0.9 `joinProject` fallback (and `6:::1+` callback-ack parsing) when a server does not auto-emit `joinProjectResponse`, so existing folder IDs are discovered before uploading; also preserves plain-text/HTML error bodies on non-2xx responses in `httpRequest` so `POST /project/<id>/folder` HTTP 400 (`file already exists`) and other server errors report the real status and message instead of a JSON parse failure
+
+### Contributors
+- [@GomFal](https://github.com/GomFal) - `olcli project history` command, `listHistory` library method, and offline tests ([#75](https://github.com/aloth/olcli/pull/75))
 
 ## [1.1.0] - 2026-12-08
 
