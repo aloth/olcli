@@ -582,3 +582,177 @@ test('loginPageRequiresCaptcha and isCaptchaRejection read the measured shapes',
   assert.equal(isCaptchaRejection('<html></html>'), false);
   assert.equal(isCaptchaRejection(''), false);
 });
+
+const HISTORY_PROJECT = '0123456789abcdef01234567';
+
+/** Answers each request with the next of `pages` (the last one repeats) and records the request URLs. */
+async function withHistoryPages(
+  pages: { status?: number; body: unknown; headers?: Record<string, string> }[],
+  run: (client: OverleafClient, urls: string[]) => Promise<void>
+): Promise<void> {
+  const urls: string[] = [];
+  const server = createServer((req, res) => {
+    const page = pages[Math.min(urls.length, pages.length - 1)];
+    urls.push(req.url ?? '');
+    res.writeHead(page.status ?? 200, { 'Content-Type': 'application/json', ...page.headers });
+    res.end(JSON.stringify(page.body));
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const { port } = server.address() as { port: number };
+    await run(new OverleafClient({ cookies: { session: 's' }, csrf: 'c', baseUrl: `http://127.0.0.1:${port}` }), urls);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
+}
+
+const historyUpdate = (toV: number) => ({ fromV: toV - 1, toV, meta: { users: [], start_ts: toV, end_ts: toV }, pathnames: [], project_ops: [] });
+
+test('listHistory maps users, times, paths, project operations and origin', async () => {
+  await withHistoryPages([{
+    headers: { 'Set-Cookie': 'refreshed=session; Path=/' },
+    body: {
+      updates: [
+        {
+          fromV: 7, toV: 9,
+          meta: {
+            users: [{ id: 'u1', first_name: 'Ada', last_name: 'Example', email: 'ada@example.com' }, { id: 'u2', email: 'bob@example.com' }],
+            start_ts: Date.UTC(2026, 0, 2, 3, 4, 5), end_ts: Date.UTC(2026, 0, 2, 3, 9, 5)
+          },
+          pathnames: ['main.tex', 'refs.bib'],
+          project_ops: [],
+          labels: []
+        },
+        {
+          fromV: 5, toV: 7,
+          meta: { users: [{ id: 'u1', first_name: 'Ada', last_name: '', email: 'ada@example.com' }], start_ts: 0, end_ts: 0, origin: { kind: 'upload' } },
+          pathnames: [],
+          project_ops: [
+            { add: { pathname: 'figures/plot.png' }, atV: 5 },
+            { rename: { pathname: 'old.tex', newPathname: 'new.tex' }, atV: 6 },
+            { remove: { pathname: 'draft.tex' }, atV: 6 }
+          ]
+        }
+      ]
+    }
+  }], async (client, urls) => {
+    assert.deepEqual(await client.listHistory(HISTORY_PROJECT), [
+      {
+        fromVersion: 7, toVersion: 9,
+        startedAt: '2026-01-02T03:04:05.000Z', endedAt: '2026-01-02T03:09:05.000Z',
+        users: [{ id: 'u1', name: 'Ada Example', email: 'ada@example.com' }, { id: 'u2', email: 'bob@example.com' }],
+        paths: ['main.tex', 'refs.bib'],
+        operations: []
+      },
+      {
+        fromVersion: 5, toVersion: 7,
+        startedAt: '1970-01-01T00:00:00.000Z', endedAt: '1970-01-01T00:00:00.000Z',
+        users: [{ id: 'u1', name: 'Ada', email: 'ada@example.com' }],
+        paths: [],
+        operations: [
+          { type: 'add', path: 'figures/plot.png' },
+          { type: 'rename', path: 'old.tex', newPath: 'new.tex' },
+          { type: 'remove', path: 'draft.tex' }
+        ],
+        origin: 'upload'
+      }
+    ]);
+    assert.deepEqual(urls, [`/project/${HISTORY_PROJECT}/updates`]);
+    assert.equal(client.getCookie('refreshed'), 'session');
+  });
+});
+
+test('listHistory returns an empty list for a project without history', async () => {
+  for (const body of [{ updates: [] }, {}, { updates: null }]) {
+    await withHistoryPages([{ body }], async (client, urls) => {
+      assert.deepEqual(await client.listHistory(HISTORY_PROJECT, { limit: 5 }), []);
+      assert.equal(urls.length, 1);
+    });
+  }
+});
+
+test('listHistory keeps entries with null users and missing fields, and skips entries that are not objects', async () => {
+  await withHistoryPages([{
+    body: {
+      updates: [
+        { fromV: 1, toV: 2, meta: { users: [null, { id: 'u1' }, 'u2'], start_ts: 'yesterday', end_ts: Number.MAX_VALUE }, pathnames: ['a.tex', null, ''] },
+        {},
+        { meta: null, pathnames: 'a.tex', project_ops: [null, { add: {} }, { rename: { pathname: 'x.tex' } }, { unknown: { pathname: 'y.tex' } }] },
+        null,
+        'garbage'
+      ]
+    }
+  }], async (client) => {
+    assert.deepEqual(await client.listHistory(HISTORY_PROJECT), [
+      { fromVersion: 1, toVersion: 2, users: [{ id: null }, { id: 'u1' }, { id: null }], paths: ['a.tex'], operations: [] },
+      { users: [], paths: [], operations: [] },
+      { users: [], paths: [], operations: [{ type: 'rename', path: 'x.tex' }] }
+    ]);
+  });
+});
+
+test('listHistory follows nextBeforeTimestamp until the history ends or the limit is reached', async () => {
+  const pages = [
+    { body: { updates: [historyUpdate(9), historyUpdate(8)], nextBeforeTimestamp: 7 } },
+    { body: { updates: [historyUpdate(7)], nextBeforeTimestamp: 3 } },
+    { body: { updates: [historyUpdate(3)] } }
+  ];
+  const base = `/project/${HISTORY_PROJECT}/updates`;
+
+  await withHistoryPages(pages, async (client, urls) => {
+    const all = await client.listHistory(HISTORY_PROJECT);
+    assert.deepEqual(all.map(u => u.toVersion), [9, 8, 7, 3]);
+    assert.deepEqual(urls, [base, `${base}?before=7`, `${base}?before=3`]);
+  });
+
+  await withHistoryPages(pages, async (client, urls) => {
+    const three = await client.listHistory(HISTORY_PROJECT, { limit: 3 });
+    assert.deepEqual(three.map(u => u.toVersion), [9, 8, 7]);
+    assert.deepEqual(urls, [`${base}?min_count=3`, `${base}?min_count=1&before=7`]);
+  });
+
+  await withHistoryPages(pages, async (client, urls) => {
+    const one = await client.listHistory(HISTORY_PROJECT, { limit: 1 });
+    assert.deepEqual(one.map(u => u.toVersion), [9]);
+    assert.deepEqual(urls, [`${base}?min_count=1`]);
+  });
+});
+
+test('listHistory stops when a page is empty or names itself as the next page', async () => {
+  await withHistoryPages([{ body: { updates: [historyUpdate(9)], nextBeforeTimestamp: 5 } }], async (client, urls) => {
+    assert.equal((await client.listHistory(HISTORY_PROJECT)).length, 2);
+    assert.equal(urls.length, 2);
+  });
+  await withHistoryPages([{ body: { updates: [], nextBeforeTimestamp: 5 } }], async (client, urls) => {
+    assert.deepEqual(await client.listHistory(HISTORY_PROJECT), []);
+    assert.equal(urls.length, 1);
+  });
+});
+
+test('listHistory reports an expired session and HTTP errors', async () => {
+  for (const status of [401, 403]) {
+    await withHistoryPages([{ status, body: { message: 'forbidden' } }], async (client) => {
+      await assert.rejects(client.listHistory(HISTORY_PROJECT), /Session expired or invalid\. Run: olcli auth/);
+    });
+  }
+  await withHistoryPages([{ status: 302, body: {}, headers: { Location: '/login' } }], async (client) => {
+    await assert.rejects(client.listHistory(HISTORY_PROJECT), /Session expired or invalid\. Run: olcli auth/);
+  });
+  for (const status of [404, 500]) {
+    await withHistoryPages([{ status, body: {} }], async (client) => {
+      await assert.rejects(client.listHistory(HISTORY_PROJECT), (error: unknown) => {
+        assert.ok(error instanceof HttpStatusError);
+        assert.equal(error.status, status);
+        assert.match(error.message, /Failed to fetch project history/);
+        return true;
+      });
+    });
+  }
+});
+
+test('listHistory rejects a limit that is not a positive integer before making a request', async () => {
+  const client = new OverleafClient({ cookies: {}, csrf: 'c', baseUrl: 'http://127.0.0.1:9' });
+  for (const limit of [0, -1, 1.5, Number.NaN]) {
+    await assert.rejects(client.listHistory(HISTORY_PROJECT, { limit }), /History limit must be a positive integer/);
+  }
+});

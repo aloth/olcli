@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- **`olcli project history [project]`** - lists a project's edit history, newest first: when each entry was made, who made it, which documents changed and which files were added, renamed or removed, plus the origin when it was not typed in the editor (such as `upload`). `-n, --limit` (default 20) and `--json`. The library method `listHistory(projectId, { limit })` returns the same entries as `ProjectHistoryUpdate[]`. It reads `GET /project/<id>/updates`, the internal endpoint the History panel uses, and follows its `nextBeforeTimestamp` cursor across pages. Read-only; a subcommand of `project`, so the root help does not grow
+
 ## [1.1.0] - 2026-12-08
 
 ### Added

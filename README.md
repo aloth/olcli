@@ -129,6 +129,7 @@ Inside a pulled directory (it contains `.olcli.json`), the project argument can 
 | `olcli project create <name>` | Create a blank or example project (`--template`) |
 | `olcli project rename <new> [project]` | Rename the project itself |
 | `olcli project rename-bulk` | Rename many projects by pattern (dry run unless `--yes`) |
+| `olcli project history [project]` | Who edited the project, when, and which files (`-n`, `--json`) |
 | `olcli pull [project] [dir]` | Download project files |
 | `olcli push [dir]` | Upload or OT-edit local changes (`--ot`, `--track`, `--dry-run`, `--all`, `--delete`) |
 | `olcli sync [dir]` | Pull then push, propagating local deletions (`--ot`, `--track`, `--no-delete`, `--dry-run`) |

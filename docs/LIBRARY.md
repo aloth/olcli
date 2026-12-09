@@ -25,6 +25,7 @@ const pdfBuf = await client.downloadPdf(projectId);
 await client.uploadFile(projectId, null, 'main.tex', readFileSync('main.tex'));
 
 const comments = await client.listComments(projectId, { status: 'open' });
+const history = await client.listHistory(projectId, { limit: 20 });
 ```
 
 ## Available exports
@@ -36,6 +37,7 @@ import {
   OverleafClient,
   // Types
   Project, ProjectInfo, ProjectTemplate, CreateProjectOptions, CreatedProject,
+  ProjectHistoryUpdate, ProjectHistoryOperation, ListHistoryOptions,
   FolderEntry, DocEntry, FileEntry,
   CommentMessage, ProjectComment, CommentContext, CommentStatus,
   ListCommentsOptions, AddCommentOptions, Credentials, SessionCookiePair,

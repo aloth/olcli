@@ -94,11 +94,12 @@ interface MockOverleaf {
 }
 
 /**
- * The two pages a read-only command needs: the project list (which also
- * carries the CSRF token) and the project zip. With `loggedIn: false` the list
- * is a login form, which is how Overleaf answers an expired session.
+ * The pages a read-only command needs: the project list (which also carries
+ * the CSRF token), the project zip and, when `history` is given, the history
+ * updates. With `loggedIn: false` the list is a login form, which is how
+ * Overleaf answers an expired session.
  */
-async function mockOverleaf(options: { loggedIn: boolean; files?: Record<string, string>; projectName?: string }): Promise<MockOverleaf> {
+async function mockOverleaf(options: { loggedIn: boolean; files?: Record<string, string>; projectName?: string; history?: unknown }): Promise<MockOverleaf> {
   const requests: string[] = [];
   const zip = new AdmZip();
   for (const [path, content] of Object.entries(options.files ?? {})) {
@@ -120,6 +121,11 @@ async function mockOverleaf(options: { loggedIn: boolean; files?: Record<string,
     if (req.method === 'GET' && req.url === `/project/${PROJECT_ID}/download/zip` && options.loggedIn) {
       res.writeHead(200, { 'Content-Type': 'application/zip' });
       res.end(zipBuffer);
+      return;
+    }
+    if (req.method === 'GET' && req.url?.split('?')[0] === `/project/${PROJECT_ID}/updates` && options.history && options.loggedIn) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(options.history));
       return;
     }
     res.writeHead(404, { 'Content-Type': 'text/plain' });
@@ -290,7 +296,7 @@ test('whoami exits 4 when not authenticated or the session is invalid, 0 when va
 test('an expired session names the fix before the detail, on every command', async () => {
   const expired = await mockOverleaf({ loggedIn: false });
   try {
-    for (const args of [['list'], ['info', 'Paper'], ['pull', 'Paper']]) {
+    for (const args of [['list'], ['info', 'Paper'], ['pull', 'Paper'], ['project', 'history', 'Paper']]) {
       const result = await olcli(args, { env: sessionEnv(expired) });
       assert.equal(result.status, 4, `${args.join(' ')}: ${result.stdout}${result.stderr}`);
       const output = result.stdout + result.stderr;
@@ -400,6 +406,44 @@ test('info finds a project case-insensitively and suggests names on a miss', asy
     assert.equal(pulled.status, 0, pulled.stdout + pulled.stderr);
   } finally {
     await live.close();
+  }
+});
+
+test('project history prints who edited which files, and --json and --limit work', async () => {
+  const update = (toV: number, user: unknown, pathnames: string[], projectOps: unknown[] = []) => ({
+    fromV: toV - 1, toV, meta: { users: [user], start_ts: Date.UTC(2026, 0, toV), end_ts: Date.UTC(2026, 0, toV) }, pathnames, project_ops: projectOps,
+  });
+  const live = await mockOverleaf({
+    loggedIn: true,
+    history: {
+      updates: [
+        update(3, { id: 'u1', first_name: 'Ada', last_name: 'Example', email: 'ada@example.com' }, ['main.tex']),
+        update(2, null, [], [{ add: { pathname: 'figures/plot.png' }, atV: 1 }]),
+      ],
+    },
+  });
+  try {
+    const text = await olcli(['project', 'history', 'Paper'], { env: sessionEnv(live) });
+    assert.equal(text.status, 0, text.stdout + text.stderr);
+    assert.match(text.stdout, /Found 2 update\(s\)/);
+    assert.match(text.stdout, /Ada Example <ada@example\.com>\n  main\.tex/);
+    assert.match(text.stdout, /unknown user\n  added figures\/plot\.png/);
+
+    const json = await olcli(['project', 'history', 'Paper', '--json', '-n', '1'], { env: sessionEnv(live) });
+    assert.equal(json.status, 0, json.stdout + json.stderr);
+    const parsed = JSON.parse(json.stdout);
+    assert.equal(parsed.length, 1);
+    assert.deepEqual(parsed[0].users, [{ id: 'u1', name: 'Ada Example', email: 'ada@example.com' }]);
+    assert.deepEqual(parsed[0].paths, ['main.tex']);
+    assert.ok(live.requests.includes(`GET /project/${PROJECT_ID}/updates?min_count=1`), live.requests.join('\n'));
+  } finally {
+    await live.close();
+  }
+
+  for (const limit of ['0', '-2', 'many']) {
+    const bad = await olcli(['project', 'history', 'Paper', '--limit', limit]);
+    assert.equal(bad.status, 2, bad.stdout + bad.stderr);
+    assert.match(bad.stderr, /--limit must be a positive integer/);
   }
 });
 
