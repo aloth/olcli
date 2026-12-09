@@ -817,6 +817,33 @@ export function createOlcliMcpServer(options: OlcliMcpServerOptions): McpServer 
   );
 
   // -------------------------------------------------------------------------
+  // Tool: list_history
+  // -------------------------------------------------------------------------
+
+  server.registerTool(
+    'list_history',
+    {
+      description: `List recent edit history for an Overleaf project, newest first: timestamps, versions, authors, modified document paths, and added/renamed/removed files.${CONTENT_NOTE}`,
+      inputSchema: {
+        project_id: z.string().describe('The Overleaf project ID'),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .optional()
+          .default(20)
+          .describe('Maximum number of history entries to return (default: 20)'),
+      },
+      annotations: READ_ONLY,
+    },
+    async ({ project_id, limit }) =>
+      wrapTool(async () => {
+        const client = await getClient();
+        return client.listHistory(project_id, { limit });
+      }, UNTRUSTED_CONTENT_NOTICE)
+  );
+
+  // -------------------------------------------------------------------------
   // Tool: accept_tracked_changes
   // -------------------------------------------------------------------------
 

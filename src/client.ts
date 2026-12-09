@@ -2629,11 +2629,12 @@ export class OverleafClient {
         if (update && typeof update === 'object') updates.push(toHistoryUpdate(update));
       }
 
-      // A page that is empty, or that names itself as the next one, would
-      // otherwise repeat forever.
+      // A page that is empty, has a blank cursor, or names itself as the next
+      // one would otherwise repeat forever.
       const next = response.body?.nextBeforeTimestamp;
-      if (page.length === 0 || (typeof next !== 'number' && typeof next !== 'string') || String(next) === before) break;
-      before = String(next);
+      const nextCursor = typeof next === 'number' || typeof next === 'string' ? String(next).trim() : '';
+      if (page.length === 0 || !nextCursor || nextCursor === before) break;
+      before = nextCursor;
     }
 
     return limit === undefined ? updates : updates.slice(0, limit);

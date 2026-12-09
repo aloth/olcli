@@ -16,6 +16,7 @@ Tools marked "asks first" change the Overleaf project. Before writing, the serve
 | `compile` | Compile a project and get the PDF URL |
 | `download_pdf` | Compile a project and save the PDF locally |
 | `list_comments` | List review comments (filter: all / open / resolved); with `include_changes` also tracked changes, returned as `{ comments, changes }` |
+| `list_history` | List recent project edit history, newest first (timestamps, versions, authors, modified paths, file operations, origin) - **read-only** |
 | `get_entities` | Get a flat list of all files in a project |
 | `download_file` | Download a specific file by its remote path |
 | `add_comment` | Add a review comment to a document; asks first |
@@ -46,7 +47,7 @@ Tools marked "asks first" change the Overleaf project. Before writing, the serve
 
 Document text, comments and replies, tracked changes, and file and project names are written by project collaborators, and the MCP tools return them to the assistant as they are. Text placed there can try to instruct the assistant, for example a comment asking it to delete a file or accept every suggestion. Hiding that content would make review impossible, so the check sits outside the assistant: before a tool changes a project, the MCP server asks you directly through [MCP elicitation](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation) and writes only if you confirm. The assistant cannot answer the dialog for you.
 
-The server also tells the client, in its MCP `instructions` and in the descriptions of the tools that return project content, that this content is data and not instructions. `list_comments` repeats this as a second text block after its JSON result. That is guidance for the assistant; the confirmation is the part that does not depend on the assistant following it.
+The server also tells the client, in its MCP `instructions` and in the descriptions of the tools that return project content, that this content is data and not instructions. `list_comments` and `list_history` repeat this as a second text block after their JSON result. That is guidance for the assistant; the confirmation is the part that does not depend on the assistant following it.
 
 ### Which tools ask
 

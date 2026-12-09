@@ -1996,6 +1996,7 @@ projectCmd
       const proj = await resolveProject(client, project);
       const updates = await client.listHistory(proj.id, { limit });
       spinner.stop();
+      setLastProject(proj.id);
 
       if (options.json) {
         console.log(JSON.stringify(updates, null, 2));
@@ -2019,8 +2020,6 @@ projectCmd
         }
         console.log();
       }
-
-      setLastProject(proj.id);
     } catch (error) {
       failWith(spinner, error);
     }

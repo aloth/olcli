@@ -718,10 +718,14 @@ test('listHistory follows nextBeforeTimestamp until the history ends or the limi
   });
 });
 
-test('listHistory stops when a page is empty or names itself as the next page', async () => {
+test('listHistory stops when a page is empty, has a blank cursor, or names itself as the next page', async () => {
   await withHistoryPages([{ body: { updates: [historyUpdate(9)], nextBeforeTimestamp: 5 } }], async (client, urls) => {
     assert.equal((await client.listHistory(HISTORY_PROJECT)).length, 2);
     assert.equal(urls.length, 2);
+  });
+  await withHistoryPages([{ body: { updates: [historyUpdate(9)], nextBeforeTimestamp: '' } }], async (client, urls) => {
+    assert.equal((await client.listHistory(HISTORY_PROJECT)).length, 1);
+    assert.equal(urls.length, 1);
   });
   await withHistoryPages([{ body: { updates: [], nextBeforeTimestamp: 5 } }], async (client, urls) => {
     assert.deepEqual(await client.listHistory(HISTORY_PROJECT), []);
