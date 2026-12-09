@@ -760,3 +760,116 @@ test('listHistory rejects a limit that is not a positive integer before making a
     await assert.rejects(client.listHistory(HISTORY_PROJECT, { limit }), /History limit must be a positive integer/);
   }
 });
+
+test('createFolder handles plain-text HTTP 400/500 responses instead of failing JSON parse (#74)', async () => {
+  const server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => chunks.push(c));
+    req.on('end', () => {
+      const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      if (parsed.name === 'existing') {
+        res.writeHead(400, { 'Content-Type': 'text/plain' });
+        res.end('file already exists');
+      } else if (parsed.name === 'badname') {
+        res.writeHead(400, { 'Content-Type': 'text/plain' });
+        res.end('invalid folder name');
+      } else {
+        res.writeHead(500, { 'Content-Type': 'text/plain' });
+        res.end('backend failure');
+      }
+    });
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const { port } = server.address() as { port: number };
+    const client = new OverleafClient({ cookies: { session: 's' }, csrf: 'c', baseUrl: `http://127.0.0.1:${port}` });
+    await assert.rejects(client.createFolder(HISTORY_PROJECT, 'root-id', 'existing'), /^Error: Folder already exists$/);
+    await assert.rejects(client.createFolder(HISTORY_PROJECT, 'root-id', 'badname'), (err: unknown) => {
+      assert.ok(err instanceof HttpStatusError);
+      assert.equal(err.status, 400);
+      assert.match(err.message, /invalid folder name/);
+      return true;
+    });
+    await assert.rejects(client.createFolder(HISTORY_PROJECT, 'root-id', 'boom'), (err: unknown) => {
+      assert.ok(err instanceof HttpStatusError);
+      assert.equal(err.status, 500);
+      assert.match(err.message, /backend failure/);
+      return true;
+    });
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test('getFolderTreeFromSocket and getProjectInfo fall back to legacy Socket.IO 0.9 joinProject (#74)', async () => {
+  const postedPackets: string[] = [];
+  let joined = false;
+  const projectPayload = {
+    _id: HISTORY_PROJECT,
+    name: 'Legacy CollabTex Paper',
+    rootFolder: [{
+      _id: 'root-folder-1',
+      name: 'rootFolder',
+      docs: [{ _id: 'doc-1', name: 'main.tex' }],
+      fileRefs: [],
+      folders: [{ _id: 'fig-folder-1', name: 'figures', docs: [], fileRefs: [], folders: [] }],
+    }],
+  };
+
+  const server = createServer((req, res) => {
+    const url = req.url ?? '';
+    if (url.startsWith('/socket.io/1/?')) {
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.end('legacy-sid-1:60:60:xhr-polling');
+      return;
+    }
+    if (url.startsWith('/socket.io/1/xhr-polling/legacy-sid-1')) {
+      if (req.method === 'POST') {
+        const chunks: Buffer[] = [];
+        req.on('data', (c: Buffer) => chunks.push(c));
+        req.on('end', () => {
+          const body = Buffer.concat(chunks).toString('utf8');
+          postedPackets.push(body);
+          if (body.includes('"name":"joinProject"') && body.includes(HISTORY_PROJECT)) {
+            joined = true;
+          }
+          res.writeHead(200, { 'Content-Type': 'text/plain' });
+          res.end('1');
+        });
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      if (joined) {
+        // Legacy Socket.IO 0.9 callback ack: 6:::1+[null, project, permissionsLevel]
+        res.end(`6:::1+${JSON.stringify([null, projectPayload, 'owner'])}`);
+      } else {
+        res.end('1::');
+      }
+      return;
+    }
+    if (url === `/project/${HISTORY_PROJECT}`) {
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      res.end('<html><head><title>Legacy CollabTex</title></head><body></body></html>');
+      return;
+    }
+    res.writeHead(404);
+    res.end('not found');
+  });
+
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const { port } = server.address() as { port: number };
+    const client = new OverleafClient({ cookies: { session: 's' }, csrf: 'c', baseUrl: `http://127.0.0.1:${port}` });
+
+    const tree = await client.getFolderTreeFromSocket(HISTORY_PROJECT);
+    assert.deepEqual(tree, { '': 'root-folder-1', figures: 'fig-folder-1' });
+    assert.ok(postedPackets.some(p => p.startsWith('5:1+::') && p.includes('"joinProject"')));
+
+    joined = false;
+    const info = await client.getProjectInfo(HISTORY_PROJECT);
+    assert.equal(info.name, 'Legacy CollabTex Paper');
+    assert.equal(info.rootFolder[0].folders[0]._id, 'fig-folder-1');
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
+});

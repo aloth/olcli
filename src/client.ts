@@ -1088,18 +1088,27 @@ export class OverleafClient {
           res.on('data', (chunk: Buffer) => chunks.push(chunk));
           res.on('end', () => {
             const buffer = Buffer.concat(chunks);
+            const ok = status >= 200 && status < 300;
             let body: any = buffer;
             if (expect === 'text') {
               body = buffer.toString('utf-8');
             } else if (expect === 'json') {
+              const rawText = buffer.toString('utf-8');
               try {
-                body = JSON.parse(buffer.toString('utf-8'));
+                body = JSON.parse(rawText);
               } catch {
-                this.logVerbose(`${method} ${reqUrl} -> ${status} (invalid JSON, ${buffer.length} bytes)`);
-                return reject(new Error(`Failed to parse JSON response from ${reqUrl}`));
+                if (!ok) {
+                  // Non-2xx responses from Overleaf or self-hosted ShareLaTeX/CollabTex
+                  // (for example HTTP 400 "file already exists" on POST /folder) often
+                  // arrive as plain text or HTML. Pass the text body through so callers
+                  // can inspect the status code and report the server's message.
+                  body = rawText;
+                } else {
+                  this.logVerbose(`${method} ${reqUrl} -> ${status} (invalid JSON, ${buffer.length} bytes)`);
+                  return reject(new Error(`Failed to parse JSON response from ${reqUrl}`));
+                }
               }
             }
-            const ok = status >= 200 && status < 300;
             if (this.verbose) {
               const ct = (resHeaders['content-type'] || '') as string;
               let snippet = '';
@@ -1393,6 +1402,25 @@ export class OverleafClient {
       const buildPollUrl = () =>
         `${this.baseUrl}/socket.io/1/xhr-polling/${sid}?projectId=${encodeURIComponent(projectId)}&t=${Date.now()}`;
 
+      let sentLegacyJoin = false;
+      const sendLegacyJoin = async () => {
+        if (sentLegacyJoin) return;
+        sentLegacyJoin = true;
+        const joinPacket = this.buildLegacyJoinProjectPacket(projectId, 1);
+        const joinResponse = await this.httpRequest(buildPollUrl(), {
+          method: 'POST',
+          headers: {
+            'Cookie': this.getCookieHeader(),
+            'User-Agent': USER_AGENT,
+            'Content-Type': 'text/plain;charset=UTF-8'
+          },
+          body: joinPacket,
+          expect: 'text',
+          timeoutMs: 5000
+        });
+        this.applySetCookieHeaders(joinResponse.headers['set-cookie'] as string[] | undefined);
+      };
+
       for (let attempt = 0; attempt < 6; attempt++) {
         const pollResponse = await this.httpRequest(buildPollUrl(), {
           headers: { 'Cookie': this.getCookieHeader(), 'User-Agent': USER_AGENT },
@@ -1403,14 +1431,8 @@ export class OverleafClient {
         this.applySetCookieHeaders(pollResponse.headers['set-cookie'] as string[] | undefined);
         const packets = this.decodeSocketIoPayload(pollResponse.body as string);
         for (const packet of packets) {
-          if (packet.startsWith('5:::')) {
-            try {
-              const payload = JSON.parse(packet.slice(4));
-              if (payload?.name === 'joinProjectResponse' && payload?.args?.[0]?.project) {
-                return payload.args[0].project;
-              }
-            } catch { /* ignore */ }
-          }
+          const joined = this.extractJoinProjectPayload(packet, 1);
+          if (joined?.project) return joined.project;
           if (packet.startsWith('2::')) {
             const heartbeatResponse = await this.httpRequest(buildPollUrl(), {
               method: 'POST',
@@ -1425,6 +1447,12 @@ export class OverleafClient {
             });
             this.applySetCookieHeaders(heartbeatResponse.headers['set-cookie'] as string[] | undefined);
           }
+        }
+        // Self-hosted legacy ShareLaTeX / CollabTex servers do not auto-emit
+        // joinProjectResponse on connect and wait for an explicit joinProject
+        // event carrying project_id.
+        if (!sentLegacyJoin && attempt === 1) {
+          await sendLegacyJoin();
         }
       }
     } catch {
@@ -1548,12 +1576,24 @@ export class OverleafClient {
     });
 
     if (response.status === 400) {
-      // Folder already exists
-      throw new Error('Folder already exists');
+      // Overleaf / ShareLaTeX / CollabTex answer HTTP 400 with either JSON or
+      // plain text (e.g. "file already exists") when the folder already exists.
+      const detail = typeof response.body === 'string'
+        ? response.body.trim()
+        : typeof response.body?.message === 'string'
+          ? response.body.message.trim()
+          : typeof response.body?.error === 'string'
+            ? response.body.error.trim()
+            : '';
+      if (!detail || /already exists/i.test(detail)) {
+        throw new Error('Folder already exists');
+      }
+      throw httpError(`Failed to create folder (${detail.slice(0, 200)})`, response.status);
     }
 
     if (!response.ok) {
-      throw httpError('Failed to create folder', response.status);
+      const detail = typeof response.body === 'string' ? response.body.trim().slice(0, 200) : '';
+      throw httpError(detail ? `Failed to create folder (${detail})` : 'Failed to create folder', response.status);
     }
 
     this.applySetCookieHeaders(response.headers['set-cookie'] as string[] | undefined);
@@ -1753,21 +1793,19 @@ export class OverleafClient {
       pollUrl: () => `${this.baseUrl}/socket.io/1/xhr-polling/${sid}?projectId=${encodeURIComponent(projectId)}&t=${Date.now()}`
     };
 
+    let sentLegacyJoin = false;
     for (let attempt = 0; attempt < 8; attempt++) {
       const packets = await this.pollProjectSocket(session);
-      if (packets.some(packet => {
-        if (!packet.startsWith('5:::')) return false;
-        try {
-          const payload = JSON.parse(packet.slice(4));
-          if (payload?.name !== 'joinProjectResponse') return false;
-          const level = payload?.args?.[0]?.permissionsLevel;
-          if (typeof level === 'string') session.permissionsLevel = level;
-          return true;
-        } catch {
-          return false;
+      for (const packet of packets) {
+        const joined = this.extractJoinProjectPayload(packet, 1);
+        if (joined) {
+          if (joined.permissionsLevel) session.permissionsLevel = joined.permissionsLevel;
+          return session;
         }
-      })) {
-        return session;
+      }
+      if (!sentLegacyJoin && attempt === 1) {
+        sentLegacyJoin = true;
+        await this.postProjectSocketPacket(session, this.buildLegacyJoinProjectPacket(projectId, 1));
       }
     }
 
@@ -2029,51 +2067,100 @@ export class OverleafClient {
   }
 
   /**
-   * Extract root folder ID from a Socket.IO event packet (joinProjectResponse).
+   * Build a legacy Socket.IO 0.9 `joinProject` event packet with an ack ID for
+   * self-hosted ShareLaTeX / CollabTex instances that do not auto-emit
+   * `joinProjectResponse` on connect.
    */
-  private extractRootFolderIdFromSocketPacket(packet: string): string | null {
-    if (!packet.startsWith('5:::')) return null;
-
-    try {
-      const payload = JSON.parse(packet.slice(4));
-      if (payload?.name !== 'joinProjectResponse') return null;
-
-      const rootFolderId = payload?.args?.[0]?.project?.rootFolder?.[0]?._id;
-      return typeof rootFolderId === 'string' ? rootFolderId : null;
-    } catch {
-      return null;
-    }
+  private buildLegacyJoinProjectPacket(projectId: string, ackId: number): string {
+    return `5:${ackId}+::${JSON.stringify({ name: 'joinProject', args: [{ project_id: projectId }] })}`;
   }
 
   /**
-   * Extract full folder tree from a Socket.IO joinProjectResponse packet.
-   * Returns a map of folder path -> folder ID, e.g. { '': rootId, 'figures': figuresId }
+   * Extract `{ project, permissionsLevel }` from either a modern Overleaf
+   * `5:::{"name":"joinProjectResponse",...}` event or a legacy ShareLaTeX /
+   * CollabTex Socket.IO 0.9 `6:::<ackId>+[null, project, permissionsLevel]` ack.
    */
-  private extractFolderTreeFromSocketPacket(packet: string): Record<string, string> | null {
-    if (!packet.startsWith('5:::')) return null;
+  private extractJoinProjectPayload(
+    packet: string,
+    legacyAckId?: number
+  ): { project?: Record<string, unknown>; permissionsLevel?: string } | null {
+    if (packet.startsWith('5:::')) {
+      try {
+        const payload = JSON.parse(packet.slice(4));
+        if (payload?.name !== 'joinProjectResponse') return null;
+        const first = payload?.args?.[0];
+        return {
+          project: first?.project,
+          permissionsLevel: typeof first?.permissionsLevel === 'string' ? first.permissionsLevel : undefined
+        };
+      } catch {
+        return null;
+      }
+    }
 
-    try {
-      const payload = JSON.parse(packet.slice(4));
-      if (payload?.name !== 'joinProjectResponse') return null;
-
-      const rootFolder = payload?.args?.[0]?.project?.rootFolder?.[0];
-      if (!rootFolder?._id) return null;
-
-      const folderMap: Record<string, string> = {};
-
-      function walkFolders(folder: any, currentPath: string): void {
-        folderMap[currentPath] = folder._id;
-        for (const sub of folder.folders || []) {
-          const subPath = currentPath ? `${currentPath}/${sub.name}` : sub.name;
-          walkFolders(sub, subPath);
+    if (legacyAckId !== undefined) {
+      const ackPrefix = `6:::${legacyAckId}+`;
+      if (packet.startsWith(ackPrefix)) {
+        try {
+          const args = JSON.parse(packet.slice(ackPrefix.length));
+          if (!Array.isArray(args)) return null;
+          // Legacy joinProject callback signature: [err, project, permissionsLevel, protocolVersion]
+          const [err, project, permissionsLevel] = args;
+          if (err) return null;
+          if (project && typeof project === 'object') {
+            return {
+              project,
+              permissionsLevel: typeof permissionsLevel === 'string' ? permissionsLevel : undefined
+            };
+          }
+          // Some variants pass { project, permissionsLevel } as the sole argument.
+          if (err === undefined && args[0] && typeof args[0] === 'object' && args[0].project) {
+            return {
+              project: args[0].project,
+              permissionsLevel: typeof args[0].permissionsLevel === 'string' ? args[0].permissionsLevel : undefined
+            };
+          }
+        } catch {
+          return null;
         }
       }
-
-      walkFolders(rootFolder, '');
-      return folderMap;
-    } catch {
-      return null;
     }
+
+    return null;
+  }
+
+  /**
+   * Extract root folder ID from a Socket.IO joinProjectResponse or legacy joinProject ack packet.
+   */
+  private extractRootFolderIdFromSocketPacket(packet: string, legacyAckId?: number): string | null {
+    const joined = this.extractJoinProjectPayload(packet, legacyAckId);
+    const rootFolders = (joined?.project as { rootFolder?: Array<{ _id?: unknown }> } | undefined)?.rootFolder;
+    const rootFolderId = rootFolders?.[0]?._id;
+    return typeof rootFolderId === 'string' ? rootFolderId : null;
+  }
+
+  /**
+   * Extract full folder tree from a Socket.IO joinProjectResponse or legacy joinProject ack packet.
+   * Returns a map of folder path -> folder ID, e.g. { '': rootId, 'figures': figuresId }
+   */
+  private extractFolderTreeFromSocketPacket(packet: string, legacyAckId?: number): Record<string, string> | null {
+    const joined = this.extractJoinProjectPayload(packet, legacyAckId);
+    const rootFolders = (joined?.project as { rootFolder?: Array<{ _id?: string; folders?: FolderEntry[] }> } | undefined)?.rootFolder;
+    const rootFolder = rootFolders?.[0];
+    if (!rootFolder?._id) return null;
+
+    const folderMap: Record<string, string> = {};
+
+    function walkFolders(folder: any, currentPath: string): void {
+      folderMap[currentPath] = folder._id;
+      for (const sub of folder.folders || []) {
+        const subPath = currentPath ? `${currentPath}/${sub.name}` : sub.name;
+        walkFolders(sub, subPath);
+      }
+    }
+
+    walkFolders(rootFolder, '');
+    return folderMap;
   }
 
   /**
@@ -2105,9 +2192,11 @@ export class OverleafClient {
         `${this.baseUrl}/socket.io/1/xhr-polling/${sid}?projectId=${encodeURIComponent(projectId)}&t=${Date.now()}`;
 
       let discoveredRootFolderId: string | null = null;
+      let sentLegacyJoin = false;
 
-      // poll a few frames, first is usually connect ack, next includes joinProjectResponse
-      for (let attempt = 0; attempt < 3; attempt++) {
+      // poll a few frames, first is usually connect ack, next includes joinProjectResponse;
+      // fall back to an explicit legacy Socket.IO 0.9 joinProject event if needed.
+      for (let attempt = 0; attempt < 5; attempt++) {
         const pollResponse = await this.httpRequest(buildPollUrl(), {
           headers: {
             'Cookie': this.getCookieHeader(),
@@ -2124,7 +2213,7 @@ export class OverleafClient {
         const packets = this.decodeSocketIoPayload(payload);
 
         for (const packet of packets) {
-          const rootFolderId = this.extractRootFolderIdFromSocketPacket(packet);
+          const rootFolderId = this.extractRootFolderIdFromSocketPacket(packet, 1);
           if (rootFolderId) {
             discoveredRootFolderId = rootFolderId;
             break;
@@ -2149,6 +2238,22 @@ export class OverleafClient {
 
         if (discoveredRootFolderId) {
           return discoveredRootFolderId;
+        }
+
+        if (!sentLegacyJoin && attempt === 1) {
+          sentLegacyJoin = true;
+          const joinResponse = await this.httpRequest(buildPollUrl(), {
+            method: 'POST',
+            headers: {
+              'Cookie': this.getCookieHeader(),
+              'User-Agent': USER_AGENT,
+              'Content-Type': 'text/plain;charset=UTF-8'
+            },
+            body: this.buildLegacyJoinProjectPacket(projectId, 1),
+            expect: 'text',
+            timeoutMs: 5000
+          });
+          this.applySetCookieHeaders(joinResponse.headers['set-cookie'] as string[] | undefined);
         }
       }
     } catch {
@@ -2207,7 +2312,8 @@ export class OverleafClient {
       const buildPollUrl = () =>
         `${this.baseUrl}/socket.io/1/xhr-polling/${sid}?projectId=${encodeURIComponent(projectId)}&t=${Date.now()}`;
 
-      for (let attempt = 0; attempt < 3; attempt++) {
+      let sentLegacyJoin = false;
+      for (let attempt = 0; attempt < 5; attempt++) {
         const pollResponse = await this.httpRequest(buildPollUrl(), {
           headers: {
             'Cookie': this.getCookieHeader(),
@@ -2224,7 +2330,7 @@ export class OverleafClient {
         const packets = this.decodeSocketIoPayload(payload);
 
         for (const packet of packets) {
-          const folderTree = this.extractFolderTreeFromSocketPacket(packet);
+          const folderTree = this.extractFolderTreeFromSocketPacket(packet, 1);
           if (folderTree) return folderTree;
 
           if (packet.startsWith('2::')) {
@@ -2241,6 +2347,22 @@ export class OverleafClient {
             });
             this.applySetCookieHeaders(heartbeatResponse.headers['set-cookie'] as string[] | undefined);
           }
+        }
+
+        if (!sentLegacyJoin && attempt === 1) {
+          sentLegacyJoin = true;
+          const joinResponse = await this.httpRequest(buildPollUrl(), {
+            method: 'POST',
+            headers: {
+              'Cookie': this.getCookieHeader(),
+              'User-Agent': USER_AGENT,
+              'Content-Type': 'text/plain;charset=UTF-8'
+            },
+            body: this.buildLegacyJoinProjectPacket(projectId, 1),
+            expect: 'text',
+            timeoutMs: 5000
+          });
+          this.applySetCookieHeaders(joinResponse.headers['set-cookie'] as string[] | undefined);
         }
       }
     } catch {
