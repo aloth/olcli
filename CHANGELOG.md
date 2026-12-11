@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+- Document the `list_history` MCP tool's required project ID and optional result limit.
+
 ## [1.2.0] - 2026-12-09
 
 ### Added

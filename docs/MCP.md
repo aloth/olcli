@@ -16,7 +16,7 @@ Tools marked "asks first" change the Overleaf project. Before writing, the serve
 | `compile` | Compile a project and get the PDF URL |
 | `download_pdf` | Compile a project and save the PDF locally |
 | `list_comments` | List review comments (filter: all / open / resolved); with `include_changes` also tracked changes, returned as `{ comments, changes }` |
-| `list_history` | List recent project edit history, newest first (timestamps, versions, authors, modified paths, file operations, origin) - **read-only** |
+| `list_history` | List recent project edit history, newest first (timestamps, versions, authors, modified paths, file operations, origin); requires `project_id`, with an optional positive integer `limit` (default: 20) - **read-only** |
 | `get_entities` | Get a flat list of all files in a project |
 | `download_file` | Download a specific file by its remote path |
 | `add_comment` | Add a review comment to a document; asks first |
