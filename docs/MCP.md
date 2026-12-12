@@ -110,6 +110,18 @@ The MCP server reads credentials in this order:
 
 When a session cookie expires and password credentials are available, the MCP server automatically re-authenticates.
 
+## Claude Code & Codex CLI
+
+Register `olcli-mcp` directly from the command line:
+
+```bash
+# Claude Code
+claude mcp add overleaf -- npx -y --package @aloth/olcli olcli-mcp
+
+# Codex CLI
+codex mcp add overleaf -- npx -y --package @aloth/olcli olcli-mcp
+```
+
 ## Claude Desktop
 
 Add to `~/Library/Application Support/Claude/claude_desktop_config.json`:

@@ -2,13 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [1.2.1] - 2026-12-12
+
+### Security
+- **Updated runtime dependencies (`adm-zip` to 0.6.1, `@modelcontextprotocol/sdk` to 1.32.2, `zod` to 4.6.7, and transitive packages)** - resolves 13 production advisories including high-severity ZIP extraction, symlink-traversal, and decompression-bomb fixes in `adm-zip`, MCP SDK validation fixes, and critical transitive updates (`cross-spawn`, `proxy-addr`)
 
 ### Changed
-- Document the `list_history` MCP tool's required project ID and optional result limit.
+- **MCP setup and documentation** - documented `list_history` required `project_id` and optional `limit` (default 20) parameters in `docs/MCP.md`, added one-line `claude mcp add` and `codex mcp add` commands to `README.md` and `docs/MCP.md`, and updated `server.json` description and landing page (`docs/index.html`, `docs/sitemap.xml`) to reflect real-time OT editing and project history
 
 ### Fixed
-- Use project IDs and create the output directory in the README's bulk backup example.
+- **Bulk project backup examples (`README.md` and `docs/index.html`)** - creates the `backups/` output directory first and iterates over project IDs (`olcli list --json | jq -r '.[].id'`) instead of word-split names, preventing failures on spaces, slashes, or duplicate project names
+
+### Contributors
+- [@ImmortalWhiteIsBack](https://github.com/ImmortalWhiteIsBack) - `list_history` MCP parameter docs ([#76](https://github.com/aloth/olcli/pull/76)) and bulk backup README fix ([#77](https://github.com/aloth/olcli/pull/77))
 
 ## [1.2.0] - 2026-12-09
 

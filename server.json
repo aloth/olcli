@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.aloth/olcli",
   "title": "olcli",
-  "description": "Overleaf projects from an MCP client: files, compile and PDF, diff, comments and tracked changes",
+  "description": "Overleaf MCP server: live OT edit, files, compile/PDF, diff, history, comments & tracked changes",
   "repository": {
     "url": "https://github.com/aloth/olcli",
     "source": "github",
@@ -18,13 +18,13 @@
       ]
     }
   ],
-  "version": "1.2.0",
+  "version": "1.2.1",
   "packages": [
     {
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@aloth/olcli",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "runtimeHint": "npx",
       "runtimeArguments": [
         {

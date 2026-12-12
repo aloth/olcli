@@ -1,6 +1,6 @@
 {
   "name": "@aloth/olcli",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Overleaf CLI: pull, push, sync and compile LaTeX projects from your terminal. Git remote helper, MCP server and TypeScript library.",
   "mcpName": "io.github.aloth/olcli",
   "type": "module",
@@ -64,7 +64,7 @@
   "homepage": "https://github.com/aloth/olcli#readme",
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0",
-    "adm-zip": "^0.5.16",
+    "adm-zip": "^0.6.1",
     "chalk": "^5.3.0",
     "cheerio": "^1.0.0",
     "commander": "^14.0.3",

@@ -92,7 +92,17 @@ Or per command: `olcli --base-url https://latex.example.org list`. The MCP serve
 
 ## Use with Claude Code, Codex and Cursor
 
-olcli ships an MCP server, `olcli-mcp`. Add it to `.mcp.json` (Claude Code), `.cursor/mcp.json` (Cursor) or your client's MCP settings:
+olcli ships an MCP server, `olcli-mcp`. Add it directly from the command line:
+
+```bash
+# Claude Code
+claude mcp add overleaf -- npx -y --package @aloth/olcli olcli-mcp
+
+# Codex CLI
+codex mcp add overleaf -- npx -y --package @aloth/olcli olcli-mcp
+```
+
+Or add it to `.mcp.json` (Claude Code), `.cursor/mcp.json` (Cursor), or your client's MCP settings:
 
 ```json
 {

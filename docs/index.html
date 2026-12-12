@@ -236,7 +236,7 @@ footer a{color:var(--muted);text-decoration:none}
     <div class="feature-card">
       <div class="feature-icon">🔄</div>
       <h3>Pull, Push, Sync, Diff</h3>
-      <p>Diff against the live project before you push, so a coauthor's newer edit shows up first. <code>--exit-code</code> turns it into a CI gate.</p>
+      <p>Diff against the live project before you push, so a coauthor's newer edit shows up first. Use <code>olcli edit</code> or <code>--ot</code> for real-time collaborative OT edits without whole-file uploads, and <code>--exit-code</code> as a CI gate.</p>
     </div>
     <div class="feature-card">
       <div class="feature-icon">📝</div>
@@ -245,8 +245,8 @@ footer a{color:var(--muted);text-decoration:none}
     </div>
     <div class="feature-card">
       <div class="feature-icon">💬</div>
-      <h3>Comments and Tracked Changes</h3>
-      <p>List, add, reply to and resolve comments. Accept or reject tracked changes in projects whose owner has an Overleaf premium plan.</p>
+      <h3>Comments, History &amp; Tracked Changes</h3>
+      <p>List, add, reply to and resolve comments, inspect project edit history with <code>olcli project history</code>, and accept or reject tracked changes in premium projects.</p>
     </div>
     <div class="feature-card">
       <div class="feature-icon">🤖</div>
@@ -306,7 +306,7 @@ footer a{color:var(--muted);text-decoration:none}
     </div>
     <div class="compare-row">
       <div class="compare-cell label">Real-time collab</div>
-      <div class="compare-cell"><span class="partial">Coauthors stay in the web editor</span></div>
+      <div class="compare-cell"><span class="yes">✓ live OT edits + web coauthors</span></div>
       <div class="compare-cell"><span class="yes">✓</span></div>
     </div>
   </div>
@@ -347,8 +347,8 @@ footer a{color:var(--muted);text-decoration:none}
     </div>
     <div class="usecase-card">
       <h3>💾 Backup all projects</h3>
-      <p>One-liner to archive every project as a zip.</p>
-      <code>olcli list --json | jq -r '.[].name' \<br>  | xargs -I{} olcli zip "{}" -o "{}.zip"</code>
+      <p>Archive every project by ID so duplicate or spaced names stay separate.</p>
+      <code>mkdir -p backups<br>olcli list --json | jq -r '.[].id' | while IFS= read -r id; do<br>&nbsp;&nbsp;olcli zip "$id" -o "backups/${id}.zip"<br>done</code>
     </div>
   </div>
 </section>
