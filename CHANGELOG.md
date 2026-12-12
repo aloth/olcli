@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- Use project IDs and create the output directory in the README's bulk backup example.
+
 ## [1.2.0] - 2026-12-09
 
 ### Added

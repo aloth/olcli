@@ -182,9 +182,10 @@ olcli comments list --status open --context 2
 olcli output bbl -o main.bbl
 olcli zip -o arxiv-submission.zip
 
-# Back up every project
-for proj in $(olcli list --json | jq -r '.[].name'); do
-  olcli zip "$proj" -o "backups/${proj}.zip"
+# Back up every project by ID so projects with the same name get separate archives
+mkdir -p backups
+olcli list --json | jq -r '.[].id' | while IFS= read -r id; do
+  olcli zip "$id" -o "backups/${id}.zip"
 done
 ```
 
