@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- Document the `list_history` MCP tool's required project ID and optional result limit.
+
 ### Fixed
 - Use project IDs and create the output directory in the README's bulk backup example.
 
