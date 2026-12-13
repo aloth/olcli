@@ -20,7 +20,7 @@
 
           # Changes whenever package-lock.json changes. To recompute, set it to
           # pkgs.lib.fakeHash, run `nix build`, and copy the "got:" value.
-          npmDepsHash = "sha256-K8IEfLj0hBGgK5JG3YTIIZbTPb/nqW+fFUe1lq0Tfvk=";
+          npmDepsHash = "sha256-b6OAPqYdx+5FdnGLsEWzKIatkg2uWJw4EHTz3q8ubDM=";
 
           nodejs = pkgs.nodejs_24;
 

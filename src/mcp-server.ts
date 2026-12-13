@@ -721,27 +721,152 @@ export function createOlcliMcpServer(options: OlcliMcpServerOptions): McpServer 
   );
 
   // -------------------------------------------------------------------------
+  // Tool: read_doc
+  // -------------------------------------------------------------------------
+
+  server.registerTool(
+    'read_doc',
+    {
+      description: `Read the live text content of an editable document in an Overleaf project over the collaboration socket (no local download needed). Supports optional 1-based start_line, end_line, and max_lines (default 200, max 1000). Returns the document version so you can pass it as expected_version to edit_doc for conflict-safe live OT edits.${CONTENT_NOTE}`,
+      inputSchema: {
+        project_id: z.string().describe('The Overleaf project ID'),
+        remote_path: z.string().describe('Path of the text document within the project (e.g. "main.tex", "sections/intro.tex")'),
+        start_line: z.number().int().min(1).optional().describe('1-based starting line number (default: 1)'),
+        end_line: z.number().int().min(1).optional().describe('1-based inclusive ending line number'),
+        max_lines: z
+          .number()
+          .int()
+          .min(1)
+          .max(1000)
+          .optional()
+          .default(200)
+          .describe('Maximum number of lines to return (default: 200, max: 1000)'),
+      },
+      annotations: READ_ONLY,
+    },
+    async ({ project_id, remote_path, start_line, end_line, max_lines }) =>
+      wrapTool(async () => {
+        const client = await getClient();
+        const result = await client.readDocRange(project_id, remote_path, {
+          startLine: start_line,
+          endLine: end_line,
+          maxLines: max_lines,
+        });
+        return {
+          path: result.path,
+          version: result.version,
+          type: result.type,
+          start_line: result.startLine,
+          end_line: result.endLine,
+          total_lines: result.totalLines,
+          truncated: result.truncated,
+          content: result.content,
+        };
+      }, UNTRUSTED_CONTENT_NOTICE)
+  );
+
+  // -------------------------------------------------------------------------
+  // Tool: search_project
+  // -------------------------------------------------------------------------
+
+  server.registerTool(
+    'search_project',
+    {
+      description: `Search across all editable text files in an Overleaf project for literal text or a regular expression. Returns structured matches with file, line, column, matching line text, and optional context lines.${CONTENT_NOTE}`,
+      inputSchema: {
+        project_id: z.string().describe('The Overleaf project ID'),
+        query: z.string().min(1).describe('Literal text or regular expression to search for'),
+        regex: z.boolean().optional().default(false).describe('Interpret query as a regular expression (default: false)'),
+        case_sensitive: z.boolean().optional().default(false).describe('Match case-sensitively (default: false)'),
+        path_glob: z.string().optional().describe('Optional path glob filter (e.g. "*.tex", "sections/*", "references.bib")'),
+        max_matches: z
+          .number()
+          .int()
+          .min(1)
+          .max(200)
+          .optional()
+          .default(50)
+          .describe('Maximum number of matches to return (default: 50, max: 200)'),
+        context_lines: z
+          .number()
+          .int()
+          .min(0)
+          .max(3)
+          .optional()
+          .default(0)
+          .describe('Lines of context before and after each match (default: 0, max: 3)'),
+      },
+      annotations: READ_ONLY,
+    },
+    async ({ project_id, query, regex, case_sensitive, path_glob, max_matches, context_lines }) =>
+      wrapTool(async () => {
+        const client = await getClient();
+        return client.searchProject(project_id, query, {
+          regex,
+          caseSensitive: case_sensitive,
+          pathGlob: path_glob,
+          maxMatches: max_matches,
+          contextLines: context_lines,
+        });
+      }, UNTRUSTED_CONTENT_NOTICE)
+  );
+
+  // -------------------------------------------------------------------------
+  // Tool: get_outline
+  // -------------------------------------------------------------------------
+
+  server.registerTool(
+    'get_outline',
+    {
+      description: `Return the LaTeX section outline (\\part through \\paragraph) across \\input, \\include, and \\subfile directives for an Overleaf project, with file and 1-based line number for each heading.${CONTENT_NOTE}`,
+      inputSchema: {
+        project_id: z.string().describe('The Overleaf project ID'),
+        root_file: z
+          .string()
+          .optional()
+          .describe('Optional root .tex file to start from (default: auto-detected via \\documentclass)'),
+      },
+      annotations: READ_ONLY,
+    },
+    async ({ project_id, root_file }) =>
+      wrapTool(async () => {
+        const client = await getClient();
+        return client.getProjectOutline(project_id, {
+          ...(root_file ? { rootFile: root_file } : {}),
+        });
+      }, UNTRUSTED_CONTENT_NOTICE)
+  );
+
+  // -------------------------------------------------------------------------
   // Tool: compile
   // -------------------------------------------------------------------------
 
   server.registerTool(
     'compile',
     {
-      description: 'Compile an Overleaf project using the remote LaTeX compiler. Returns the PDF URL and any log messages.',
+      description: 'Compile an Overleaf project using the remote LaTeX compiler. Returns compilation status, PDF URL, and (by default) structured LaTeX errors and warnings parsed from the compile log even when compilation fails.',
       inputSchema: {
         project_id: z.string().describe('The Overleaf project ID'),
         resource_path: z
           .string()
           .optional()
           .describe('Path of a .tex file in the project to compile as the root document. E.g. "paper.tex", "folder/test.tex"'),
+        include_diagnostics: z
+          .boolean()
+          .optional()
+          .default(true)
+          .describe('Fetch and parse the LaTeX compile log into structured errors and warnings (default: true)'),
       },
       // Runs a build on Overleaf; the project itself is not changed.
       annotations: READ_ONLY,
     },
-    async ({ project_id, resource_path }) =>
+    async ({ project_id, resource_path, include_diagnostics }) =>
       wrapTool(async () => {
         const client = await getClient();
-        return client.compileProject(project_id, resource_path);
+        if (include_diagnostics === false) {
+          return client.compileProject(project_id, resource_path);
+        }
+        return client.compileWithDiagnostics(project_id, resource_path);
       })
   );
 
@@ -1402,21 +1527,29 @@ export function createOlcliMcpServer(options: OlcliMcpServerOptions): McpServer 
   server.registerTool(
     'compile_with_outputs',
     {
-      description: 'Compile an Overleaf project and return all output file metadata (PDF, BBL, logs, etc.). Useful for arXiv submission workflows.',
+      description: 'Compile an Overleaf project and return all output file metadata (PDF, BBL, logs, etc.) plus (by default) structured LaTeX errors and warnings parsed from the compile log. Useful for arXiv submission workflows and debugging build failures.',
       inputSchema: {
         project_id: z.string().describe('The Overleaf project ID'),
         resource_path: z
           .string()
           .optional()
           .describe('Path of a .tex file in the project to compile as the root document. E.g. "paper.tex", "folder/test.tex"'),
+        include_diagnostics: z
+          .boolean()
+          .optional()
+          .default(true)
+          .describe('Fetch and parse the LaTeX compile log into structured errors and warnings (default: true)'),
       },
       // Runs a build on Overleaf; the project itself is not changed.
       annotations: READ_ONLY,
     },
-    async ({ project_id, resource_path }) =>
+    async ({ project_id, resource_path, include_diagnostics }) =>
       wrapTool(async () => {
         const client = await getClient();
-        return client.compileWithOutputs(project_id, resource_path);
+        if (include_diagnostics === false) {
+          return client.compileWithOutputs(project_id, resource_path);
+        }
+        return client.compileWithDiagnostics(project_id, resource_path);
       })
   );
 

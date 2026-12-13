@@ -41,7 +41,7 @@ Old spellings keep working as hidden aliases: they are not shown in the help, an
 
 Known places that do not follow the vocabulary yet. Each one gets the new spelling plus a hidden alias before 1.0.
 
-- `--json` is missing on `pull`, `push`, `sync`, `diff`, `download`, `upload`, `delete`, `rename`, `zip`, `compile`, `pdf`, `output`, `project rename`, `project rename-bulk`, `config`, `ignored` and `logout`, and failures under `--json` are not JSON yet.
+- `--json` is missing on `pull`, `push`, `sync`, `diff`, `download`, `upload`, `delete`, `rename`, `zip`, `pdf`, `output`, `project rename`, `project rename-bulk`, `config`, `ignored` and `logout`, and failures under `--json` are not JSON yet.
 - `--dry-run` is missing on `upload`, `delete`, `rename`, `comments` writes and `changes accept`.
 - `delete` and `changes accept` write without `--yes`; `changes reject`, `changes suggest` and `project rename-bulk` preview by default.
 - `--cookie <session>` is repeated on most commands instead of being one global option.

@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { OverleafClient, resolveCommentConcurrency, type DocEditInput, type TrackedChange } from './client.js';
 import { OtEditConflictError, isEditableTextBuffer, normalizeLineEndings } from './ot-edit.js';
+import { sliceTextLines, type LatexDiagnostic } from './latex-diagnostics.js';
 import { formatAuthor } from './tracked-changes.js';
 import { resolveRemotePath, resolveWithin, normalizeRemotePath, safeLocalName, legacyLocalName } from './paths.js';
 import { planProjectRenames } from './rename-plan.js';
@@ -1284,22 +1285,68 @@ Examples:
     }
   });
 
+function parseLineRange(spec: string): { startLine: number; endLine?: number } {
+  const trimmed = spec.trim();
+  const match = trimmed.match(/^(\d+)(?:-(\d*))?$/);
+  if (!match) {
+    usageError(`Invalid --lines range "${spec}". Use START-END (e.g. 1-50), START- (e.g. 20-), or a single line number (e.g. 10).`);
+  }
+  const startLine = Number.parseInt(match[1], 10);
+  if (!Number.isInteger(startLine) || startLine < 1) {
+    usageError(`--lines start must be a positive integer (got ${match[1]}).`);
+  }
+  if (match[2] === undefined) {
+    return { startLine, endLine: startLine };
+  }
+  if (match[2] === '') {
+    return { startLine };
+  }
+  const endLine = Number.parseInt(match[2], 10);
+  if (!Number.isInteger(endLine) || endLine < startLine) {
+    usageError(`--lines end (${match[2]}) must be greater than or equal to start (${startLine}).`);
+  }
+  return { startLine, endLine };
+}
+
+function formatDiagnosticLine(diag: LatexDiagnostic): string {
+  const loc = diag.file
+    ? (diag.line !== undefined ? `${diag.file}:${diag.line}` : diag.file)
+    : (diag.line !== undefined ? `line ${diag.line}` : undefined);
+  const head = loc ? `${loc}: ${diag.message}` : diag.message;
+  return diag.source ? `${head} (${diag.source})` : head;
+}
+
 program
   .command('download <file> [project]')
   .description('Download a single file from project')
-  .option('-o, --output <path>', 'Output path (default: same as file name)')
+  .option('-o, --output <path>', 'Output path, or "-" for stdout (default: same as file name)')
+  .option('--lines <range>', 'Slice a text file to 1-based line range (e.g. 1-50, 20-, or 10)')
   .option('--cookie <session>', 'Session cookie override')
   .action(async (file, project, options) => {
+    const lineRange = options.lines !== undefined ? parseLineRange(options.lines) : undefined;
+    const toStdout = options.output === '-';
     const spinner = ora('Downloading file...').start();
     try {
       const client = await getClient(options.cookie);
       const proj = await resolveProject(client, project);
 
-      const content = await client.downloadByPath(proj.id, file);
-      const outputPath = options.output || basename(file);
+      let content = await client.downloadByPath(proj.id, file);
+      if (lineRange) {
+        if (!isEditableTextBuffer(content)) {
+          throw new Error(`--lines only applies to UTF-8 text files ("${file}" appears to be binary)`);
+        }
+        const sliced = sliceTextLines(content.toString('utf-8'), lineRange);
+        content = Buffer.from(sliced.content, 'utf-8');
+      }
 
-      writeFileSync(outputPath, content);
-      spinner.succeed(`Downloaded: ${outputPath} (${(content.length / 1024).toFixed(1)} KB)`);
+      if (toStdout) {
+        spinner.stop();
+        process.stdout.write(content);
+      } else {
+        const outputPath = options.output || basename(file);
+        writeFileSync(outputPath, content);
+        spinner.succeed(`Downloaded: ${outputPath} (${(content.length / 1024).toFixed(1)} KB)`);
+      }
 
       setLastProject(proj.id);
     } catch (error: any) {
@@ -2025,6 +2072,98 @@ projectCmd
     }
   });
 
+projectCmd
+  .command('search <query> [project]')
+  .description('Search across text files in a project')
+  .option('--regex', 'Interpret query as a regular expression')
+  .option('--case-sensitive', 'Match case-sensitively')
+  .option('--glob <pattern>', 'Filter files by path glob (e.g. "*.tex", "sections/*")')
+  .option('-n, --limit <n>', 'Maximum matches to return (default: 50, max: 200)')
+  .option('--json', 'Output as JSON')
+  .option('--cookie <session>', 'Session cookie override')
+  .action(async (query, project, options) => {
+    const limit = options.limit === undefined ? 50 : Number(options.limit);
+    if (!Number.isInteger(limit) || limit < 1) {
+      usageError(`--limit must be a positive integer (got ${options.limit}).`);
+    }
+    if (options.regex) {
+      try {
+        new RegExp(query, options.caseSensitive ? 'g' : 'gi');
+      } catch (err) {
+        usageError(`Invalid regex "${query}": ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+
+    const spinner = ora('Searching project...').start();
+    try {
+      const client = await getClient(options.cookie);
+      const proj = await resolveProject(client, project);
+      const result = await client.searchProject(proj.id, query, {
+        regex: Boolean(options.regex),
+        caseSensitive: Boolean(options.caseSensitive),
+        pathGlob: options.glob,
+        maxMatches: limit,
+      });
+      spinner.stop();
+      setLastProject(proj.id);
+
+      if (options.json) {
+        console.log(JSON.stringify(result, null, 2));
+        return;
+      }
+
+      if (result.matches.length === 0) {
+        console.log(chalk.yellow(`No matches for "${query}" across ${result.filesSearched} file(s).`));
+        return;
+      }
+
+      for (const m of result.matches) {
+        console.log(`${chalk.cyan(`${m.file}:${m.line}:${m.column}`)} ${m.text}`);
+      }
+      if (result.truncated) {
+        console.log(chalk.dim(`\nShowing ${result.matches.length} of ${result.totalMatches} match(es) across ${result.filesSearched} file(s).`));
+      }
+    } catch (error) {
+      failWith(spinner, error);
+    }
+  });
+
+projectCmd
+  .command('outline [project]')
+  .description('Show LaTeX section outline across \\input/\\include/\\subfile')
+  .option('-r, --resource <path>', 'Root .tex file to start from (default: auto-detected via \\documentclass)')
+  .option('--json', 'Output as JSON')
+  .option('--cookie <session>', 'Session cookie override')
+  .action(async (project, options) => {
+    const spinner = ora('Extracting outline...').start();
+    try {
+      const client = await getClient(options.cookie);
+      const proj = await resolveProject(client, project);
+      const entries = await client.getProjectOutline(proj.id, {
+        ...(options.resource ? { rootFile: options.resource } : {}),
+      });
+      spinner.stop();
+      setLastProject(proj.id);
+
+      if (options.json) {
+        console.log(JSON.stringify(entries, null, 2));
+        return;
+      }
+
+      if (entries.length === 0) {
+        console.log(chalk.yellow('No LaTeX section headings found.'));
+        return;
+      }
+
+      for (const entry of entries) {
+        const indent = '  '.repeat(Math.max(0, entry.level));
+        console.log(`${indent}${chalk.bold(entry.title)} ${chalk.dim(`[\\${entry.command} ${entry.file}:${entry.line}]`)}`);
+      }
+    } catch (error) {
+      failWith(spinner, error);
+    }
+  });
+
 // ─────────────────────────────────────────────────────────────────────────────
 // COMPILE COMMAND
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2033,6 +2172,8 @@ program
   .command('compile [project]')
   .description('Compile a project (trigger PDF generation)')
   .option('-r, --resource <path>', 'Compile this .tex file as root document (e.g. paper.tex, folder/test.tex)')
+  .option('--json', 'Output structured JSON (status, pdfUrl, errors, warnings, outputFiles)')
+  .option('--no-diagnostics', 'Skip fetching and parsing the LaTeX compile log')
   .option('--cookie <session>', 'Session cookie override')
   .action(async (project, options) => {
     const spinner = ora('Compiling...').start();
@@ -2040,11 +2181,83 @@ program
       const client = await getClient(options.cookie);
       const proj = await resolveProject(client, project);
 
-      const result = await client.compileProject(proj.id, options.resource);
-      spinner.succeed(`Compiled "${proj.name}"`);
-      console.log(chalk.dim(`PDF URL: ${result.pdfUrl}`));
+      if (options.diagnostics === false) {
+        if (options.json) {
+          const raw = await client.compileWithOutputs(proj.id, options.resource);
+          spinner.stop();
+          setLastProject(proj.id);
+          console.log(JSON.stringify({
+            status: raw.status,
+            ...(raw.pdfUrl ? { pdfUrl: raw.pdfUrl } : {}),
+            errors: [],
+            warnings: [],
+            outputFiles: raw.outputFiles,
+            ...(raw.failureHint ? { failureHint: raw.failureHint } : {}),
+          }, null, 2));
+          if (raw.status !== 'success') {
+            process.exit(EXIT.FAILURE);
+          }
+          return;
+        }
 
+        const result = await client.compileProject(proj.id, options.resource);
+        spinner.succeed(`Compiled "${proj.name}"`);
+        console.log(chalk.dim(`PDF URL: ${result.pdfUrl}`));
+        setLastProject(proj.id);
+        return;
+      }
+
+      const result = await client.compileWithDiagnostics(proj.id, options.resource);
       setLastProject(proj.id);
+
+      if (options.json) {
+        spinner.stop();
+        console.log(JSON.stringify({
+          status: result.status,
+          ...(result.pdfUrl ? { pdfUrl: result.pdfUrl } : {}),
+          errors: result.errors,
+          warnings: result.warnings,
+          outputFiles: result.outputFiles,
+          ...(result.failureHint ? { failureHint: result.failureHint } : {}),
+        }, null, 2));
+        if (result.status !== 'success') {
+          process.exit(EXIT.FAILURE);
+        }
+        return;
+      }
+
+      if (result.status !== 'success') {
+        spinner.fail(`Compilation failed (${result.status})${result.failureHint ?? ''}`);
+        for (const err of result.errors) {
+          console.error(chalk.red(formatDiagnosticLine(err)));
+        }
+        if (result.warnings.length > 0) {
+          for (const warn of result.warnings.slice(0, 10)) {
+            console.error(chalk.yellow(formatDiagnosticLine(warn)));
+          }
+          if (result.warnings.length > 10) {
+            console.error(chalk.dim(`... ${result.warnings.length - 10} more warning(s)`));
+          }
+        }
+        process.exit(EXIT.FAILURE);
+      }
+
+      spinner.succeed(`Compiled "${proj.name}"`);
+      if (result.pdfUrl) {
+        console.log(chalk.dim(`PDF URL: ${result.pdfUrl}`));
+      }
+      for (const err of result.errors) {
+        console.log(chalk.red(`error: ${formatDiagnosticLine(err)}`));
+      }
+      if (result.warnings.length > 0) {
+        console.log(chalk.yellow(`Warnings (${result.warnings.length}):`));
+        for (const warn of result.warnings.slice(0, 20)) {
+          console.log(chalk.yellow(`  ${formatDiagnosticLine(warn)}`));
+        }
+        if (result.warnings.length > 20) {
+          console.log(chalk.dim(`  ... ${result.warnings.length - 20} more warning(s)`));
+        }
+      }
     } catch (error: any) {
       failWith(spinner, error);
     }

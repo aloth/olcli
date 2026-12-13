@@ -99,7 +99,17 @@ interface MockOverleaf {
  * updates. With `loggedIn: false` the list is a login form, which is how
  * Overleaf answers an expired session.
  */
-async function mockOverleaf(options: { loggedIn: boolean; files?: Record<string, string>; projectName?: string; history?: unknown }): Promise<MockOverleaf> {
+async function mockOverleaf(options: {
+  loggedIn: boolean;
+  files?: Record<string, string>;
+  projectName?: string;
+  history?: unknown;
+  compile?: {
+    status: 'success' | 'failure' | 'error';
+    log?: string;
+    pdf?: string;
+  };
+}): Promise<MockOverleaf> {
   const requests: string[] = [];
   const zip = new AdmZip();
   for (const [path, content] of Object.entries(options.files ?? {})) {
@@ -123,9 +133,36 @@ async function mockOverleaf(options: { loggedIn: boolean; files?: Record<string,
       res.end(zipBuffer);
       return;
     }
+    if (req.method === 'GET' && req.url === `/project/${PROJECT_ID}/entities` && options.loggedIn) {
+      const entities = Object.keys(options.files ?? {}).map((path) => ({
+        path: `/${path.replace(/^\//, '')}`,
+        type: 'doc',
+      }));
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ entities }));
+      return;
+    }
     if (req.method === 'GET' && req.url?.split('?')[0] === `/project/${PROJECT_ID}/updates` && options.history && options.loggedIn) {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(options.history));
+      return;
+    }
+    if (req.method === 'POST' && req.url?.split('?')[0] === `/project/${PROJECT_ID}/compile` && options.compile && options.loggedIn) {
+      req.resume();
+      const outputFiles: Array<{ path: string; type: string; url: string }> = [];
+      if (options.compile.status === 'success') {
+        outputFiles.push({ path: 'output.pdf', type: 'pdf', url: `/project/${PROJECT_ID}/output/output.pdf` });
+      }
+      if (options.compile.log !== undefined) {
+        outputFiles.push({ path: 'output.log', type: 'log', url: `/project/${PROJECT_ID}/output/output.log` });
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ status: options.compile.status, clsiServerId: 'clsi-1', outputFiles }));
+      return;
+    }
+    if (req.method === 'GET' && req.url?.split('?')[0] === `/project/${PROJECT_ID}/output/output.log` && options.compile?.log !== undefined && options.loggedIn) {
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end(options.compile.log);
       return;
     }
     res.writeHead(404, { 'Content-Type': 'text/plain' });
@@ -579,4 +616,118 @@ test('auth status warns about password credentials on overleaf.com, not on a sel
 
   const cookie = await olcli(['auth', 'status', '--json'], { env: { ...freshHome(), OVERLEAF_BASE_URL: 'https://www.overleaf.com', OVERLEAF_SESSION: 'x', HTTPS_PROXY: 'http://127.0.0.1:9', OVERLEAF_TIMEOUT: '2000' } });
   assert.deepEqual(JSON.parse(cookie.stdout).warnings, []);
+});
+
+test('compile --json reports structured diagnostics on success and failure', async () => {
+  const okMock = await mockOverleaf({
+    loggedIn: true,
+    compile: {
+      status: 'success',
+      log: '(/compile/main.tex\nOverfull \\hbox (8.5pt too wide) in paragraph at lines 14--16\n)\n',
+    },
+  });
+  try {
+    const ok = await olcli(['compile', 'Paper', '--json'], { env: sessionEnv(okMock) });
+    assert.equal(ok.status, 0, ok.stderr);
+    const parsed = JSON.parse(ok.stdout);
+    assert.equal(parsed.status, 'success');
+    assert.match(parsed.pdfUrl, /output\.pdf\?clsiserverid=clsi-1$/);
+    assert.deepEqual(parsed.errors, []);
+    assert.equal(parsed.warnings.length, 1);
+    assert.equal(parsed.warnings[0].file, 'main.tex');
+    assert.equal(parsed.warnings[0].line, 14);
+  } finally {
+    await okMock.close();
+  }
+
+  const failMock = await mockOverleaf({
+    loggedIn: true,
+    compile: {
+      status: 'failure',
+      log: '(/compile/main.tex\n! Undefined control sequence.\nl.42 \\badmacro\n)\n',
+    },
+  });
+  try {
+    const failedJson = await olcli(['compile', 'Paper', '--json'], { env: sessionEnv(failMock) });
+    assert.equal(failedJson.status, 1, failedJson.stderr);
+    const parsed = JSON.parse(failedJson.stdout);
+    assert.equal(parsed.status, 'failure');
+    assert.equal(parsed.errors.length, 1);
+    assert.equal(parsed.errors[0].file, 'main.tex');
+    assert.equal(parsed.errors[0].line, 42);
+    assert.equal(parsed.errors[0].source, '\\badmacro');
+
+    const failedText = await olcli(['compile', 'Paper'], { env: sessionEnv(failMock) });
+    assert.equal(failedText.status, 1);
+    assert.match(failedText.stderr, /main\.tex:42: Undefined control sequence\./);
+  } finally {
+    await failMock.close();
+  }
+});
+
+test('download supports -o - (stdout) and --lines <start-end> slicing', async () => {
+  const live = await mockOverleaf({
+    loggedIn: true,
+    files: {
+      'main.tex': 'line 1\nline 2\nline 3\nline 4\n',
+    },
+  });
+  try {
+    const sliced = await olcli(['download', 'main.tex', 'Paper', '-o', '-', '--lines', '2-3'], { env: sessionEnv(live) });
+    assert.equal(sliced.status, 0, sliced.stderr);
+    assert.equal(sliced.stdout, 'line 2\nline 3\n');
+
+    const openEnd = await olcli(['download', 'main.tex', 'Paper', '-o', '-', '--lines', '3-'], { env: sessionEnv(live) });
+    assert.equal(openEnd.status, 0, openEnd.stderr);
+    assert.equal(openEnd.stdout, 'line 3\nline 4\n');
+
+    const bad = await olcli(['download', 'main.tex', 'Paper', '--lines', '5-2']);
+    assert.equal(bad.status, 2);
+    assert.match(bad.stderr, /--lines end/);
+  } finally {
+    await live.close();
+  }
+});
+
+test('project search and project outline work offline with --json and text output', async () => {
+  const live = await mockOverleaf({
+    loggedIn: true,
+    files: {
+      'main.tex': '\\documentclass{article}\n\\begin{document}\n\\section{Intro}\n\\input{sections/body}\n\\end{document}\n',
+      'sections/body.tex': '\\subsection{Methodology}\nWe cite \\cite{knuth84} here.\n',
+      'refs.bib': '@book{knuth84, title={The TeXbook}}\n',
+    },
+  });
+  try {
+    const searchJson = await olcli(['project', 'search', 'knuth84', 'Paper', '--json', '--glob', '*.tex'], { env: sessionEnv(live) });
+    assert.equal(searchJson.status, 0, searchJson.stderr);
+    const searchParsed = JSON.parse(searchJson.stdout);
+    assert.equal(searchParsed.filesSearched, 2);
+    assert.equal(searchParsed.totalMatches, 1);
+    assert.equal(searchParsed.matches[0].file, 'sections/body.tex');
+    assert.equal(searchParsed.matches[0].line, 2);
+
+    const searchText = await olcli(['project', 'search', 'knuth84', 'Paper'], { env: sessionEnv(live) });
+    assert.equal(searchText.status, 0, searchText.stderr);
+    assert.match(searchText.stdout, /sections\/body\.tex:2:/);
+    assert.match(searchText.stdout, /refs\.bib:1:/);
+
+    const outlineJson = await olcli(['project', 'outline', 'Paper', '--json'], { env: sessionEnv(live) });
+    assert.equal(outlineJson.status, 0, outlineJson.stderr);
+    const outlineParsed = JSON.parse(outlineJson.stdout);
+    assert.deepEqual(
+      outlineParsed.map((e: { command: string; title: string; file: string; line: number }) => `${e.command}:${e.title}@${e.file}:${e.line}`),
+      [
+        'section:Intro@main.tex:3',
+        'subsection:Methodology@sections/body.tex:1',
+      ],
+    );
+
+    const outlineText = await olcli(['project', 'outline', 'Paper', '-r', 'main.tex'], { env: sessionEnv(live) });
+    assert.equal(outlineText.status, 0, outlineText.stderr);
+    assert.match(outlineText.stdout, /Intro \[\\section main\.tex:3\]/);
+    assert.match(outlineText.stdout, /Methodology \[\\subsection sections\/body\.tex:1\]/);
+  } finally {
+    await live.close();
+  }
 });

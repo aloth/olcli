@@ -12,8 +12,11 @@ Tools marked "asks first" change the Overleaf project. Before writing, the serve
 | `get_project_info` | Get file tree and metadata for a project |
 | `pull_project` | Download and extract a project to a local directory |
 | `push_file` | Push a local file to a project (HTTP upload by default, or Socket.IO OT with `mode: "ot"` and optional `track: true`); asks first |
+| `read_doc` | Read the live text content of a document over the collaboration socket with optional 1-based `start_line`, `end_line`, and `max_lines` (default 200, max 1000), returning `version` for `edit_doc`'s `expected_version` - **read-only** |
+| `search_project` | Search across all editable text files in a project for literal text or a regex (`query`, optional `regex`, `case_sensitive`, `path_glob`, `max_matches`, `context_lines`) - **read-only** |
+| `get_outline` | Return the LaTeX section outline (`\part` through `\paragraph`) across `\input`/`\include`/`\subfile` directives with file and line numbers (optional `root_file`) - **read-only** |
 | `edit_doc` | Edit a text document via Socket.IO `applyOtUpdate` (non-upload; supports `content`, `local_path`, or surgical `old_text` + `new_text`, plus `track: true` for Tracked Changes); asks first |
-| `compile` | Compile a project and get the PDF URL |
+| `compile` | Compile a project and return status, PDF URL, and (by default, `include_diagnostics: true`) structured LaTeX errors and warnings parsed from the compile log even on failure |
 | `download_pdf` | Compile a project and save the PDF locally |
 | `list_comments` | List review comments (filter: all / open / resolved); with `include_changes` also tracked changes, returned as `{ comments, changes }` |
 | `list_history` | List recent project edit history, newest first (timestamps, versions, authors, modified paths, file operations, origin); requires `project_id`, with an optional positive integer `limit` (default: 20) - **read-only** |
@@ -29,7 +32,7 @@ Tools marked "asks first" change the Overleaf project. Before writing, the serve
 | `rename_entity` | Rename a file, document, or folder, or move it into another folder (`new_name` as a path, see below); asks first |
 | `rename_project` | Rename the project itself (not a file inside it); asks first |
 | `plan_project_renames` | Preview a bulk project rename — **plan only, never applies** |
-| `compile_with_outputs` | Compile and return all output files (PDF, BBL, logs…) |
+| `compile_with_outputs` | Compile and return all output files (PDF, BBL, logs…) plus structured LaTeX errors and warnings parsed from the compile log (`include_diagnostics`, default `true`) |
 | `diff_project` | Content-level diff of a local directory against the live remote — **read-only** |
 | `create_project` | Create a new blank or example project; asks first |
 
@@ -47,7 +50,7 @@ Tools marked "asks first" change the Overleaf project. Before writing, the serve
 
 Document text, comments and replies, tracked changes, and file and project names are written by project collaborators, and the MCP tools return them to the assistant as they are. Text placed there can try to instruct the assistant, for example a comment asking it to delete a file or accept every suggestion. Hiding that content would make review impossible, so the check sits outside the assistant: before a tool changes a project, the MCP server asks you directly through [MCP elicitation](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation) and writes only if you confirm. The assistant cannot answer the dialog for you.
 
-The server also tells the client, in its MCP `instructions` and in the descriptions of the tools that return project content, that this content is data and not instructions. `list_comments` and `list_history` repeat this as a second text block after their JSON result. That is guidance for the assistant; the confirmation is the part that does not depend on the assistant following it.
+The server also tells the client, in its MCP `instructions` and in the descriptions of the tools that return project content, that this content is data and not instructions. `list_comments`, `list_history`, `read_doc`, `search_project`, and `get_outline` repeat this as a second text block after their JSON result. That is guidance for the assistant; the confirmation is the part that does not depend on the assistant following it.
 
 ### Which tools ask
 
@@ -110,9 +113,17 @@ The MCP server reads credentials in this order:
 
 When a session cookie expires and password credentials are available, the MCP server automatically re-authenticates.
 
-## Claude Code & Codex CLI
+## Claude Code, Cursor & Codex CLI
 
-Register `olcli-mcp` directly from the command line:
+olcli includes native plugin manifests for **Claude Code** (`.claude-plugin/`), **Cursor** (`.cursor-plugin/`), and **Codex** (`.codex-plugin/`) that bundle `olcli-mcp` together with `SKILL.md`:
+
+```bash
+# Claude Code plugin
+claude plugin marketplace add aloth/olcli
+claude plugin install olcli
+```
+
+Or register `olcli-mcp` directly from the command line:
 
 ```bash
 # Claude Code

@@ -42,6 +42,9 @@ export {
   type SuggestionPlan,
   type SuggestionOutcome,
   type DocState,
+  type ReadDocRangeOptions,
+  type DocRangeState,
+  type CompileDiagnosticsResult,
   type DocEditInput,
   type EditDocOptions,
   type DocEditPlan,
@@ -135,3 +138,21 @@ export {
   type IgnoreContext,
   type LoadIgnoreOptions,
 } from './ignore.js';
+
+// LaTeX diagnostics, line slicing, section outline, and project search
+export {
+  parseLatexLog,
+  sliceTextLines,
+  parseLatexOutline,
+  searchProjectFiles,
+  type LatexDiagnostic,
+  type LatexLogDiagnostics,
+  type SliceTextLinesOptions,
+  type TextSliceResult,
+  type ProjectTextFile,
+  type LatexOutlineEntry,
+  type ParseLatexOutlineOptions,
+  type ProjectSearchOptions,
+  type ProjectSearchMatch,
+  type ProjectSearchResult,
+} from './latex-diagnostics.js';

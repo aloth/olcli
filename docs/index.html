@@ -250,8 +250,8 @@ footer a{color:var(--muted);text-decoration:none}
     </div>
     <div class="feature-card">
       <div class="feature-icon">🤖</div>
-      <h3>MCP Server, Asks First</h3>
-      <p>Claude Code, Codex and Cursor can read and edit your projects. Every tool that writes shows what it will do and waits for your confirmation.</p>
+      <h3>MCP Server &amp; Agent Plugins</h3>
+      <p>Ready-made plugins for Claude Code, Cursor, and Codex plus 27 MCP tools: live <code>read_doc</code>, <code>search_project</code>, <code>get_outline</code>, OT editing, and compile diagnostics. Every write tool asks first.</p>
     </div>
     <div class="feature-card">
       <div class="feature-icon">🔀</div>
@@ -260,8 +260,8 @@ footer a{color:var(--muted);text-decoration:none}
     </div>
     <div class="feature-card">
       <div class="feature-icon">📄</div>
-      <h3>Remote Compilation</h3>
-      <p>Compile on Overleaf's servers, download the PDF or outputs such as .bbl for arXiv. No local TeX installation needed.</p>
+      <h3>Remote Compilation &amp; Diagnostics</h3>
+      <p>Compile on Overleaf's servers with parsed <code>file:line</code> LaTeX errors and warnings (<code>olcli compile --json</code>), and download the PDF or outputs such as .bbl for arXiv.</p>
     </div>
   </div>
 </section>
@@ -344,6 +344,11 @@ footer a{color:var(--muted);text-decoration:none}
       <h3>📮 arXiv submission</h3>
       <p>Download compiled artifacts and package for upload.</p>
       <code>olcli output bbl -o main.bbl<br>olcli zip -o arxiv-submission.zip</code>
+    </div>
+    <div class="usecase-card">
+      <h3>🔍 Search, outline &amp; diagnostics</h3>
+      <p>Search text across a project, inspect its LaTeX outline, or compile with structured errors.</p>
+      <code>olcli project search "Theorem" --json<br>olcli project outline<br>olcli compile --json<br>olcli download main.tex -o - --lines 1-40</code>
     </div>
     <div class="usecase-card">
       <h3>💾 Backup all projects</h3>

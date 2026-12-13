@@ -70,6 +70,75 @@ function fakeClient() {
       operations: [],
       ...(options?.limit ? { origin: `limit:${options.limit}` } : {}),
     }],
+    readDocRange: async (_p: string, path: string, options?: { startLine?: number; endLine?: number; maxLines?: number }) => ({
+      docId: 'e-main',
+      path,
+      version: 7,
+      type: 'sharejs-text-ot' as const,
+      content: '\\section{Intro}\nold line\n',
+      startLine: options?.startLine ?? 1,
+      endLine: options?.endLine ?? 2,
+      totalLines: 2,
+      truncated: false,
+    }),
+    searchProject: async (_p: string, query: string, options?: { regex?: boolean; caseSensitive?: boolean; pathGlob?: string; maxMatches?: number; contextLines?: number }) => ({
+      query,
+      regex: Boolean(options?.regex),
+      caseSensitive: Boolean(options?.caseSensitive),
+      totalMatches: 1,
+      truncated: false,
+      filesSearched: 2,
+      matches: [{
+        file: 'main.tex',
+        line: 2,
+        column: 1,
+        text: 'old line',
+        ...(options?.contextLines ? { before: ['\\section{Intro}'], after: [] } : {}),
+      }],
+    }),
+    getProjectOutline: async (_p: string, options?: { rootFile?: string }) => ([
+      {
+        level: 2,
+        command: 'section',
+        title: options?.rootFile ? `Intro (${options.rootFile})` : 'Intro',
+        file: options?.rootFile ?? 'main.tex',
+        line: 1,
+      },
+    ]),
+    compileProject: async (_p: string, _r?: string) => ({
+      pdfUrl: 'https://example.org/output.pdf',
+      logs: ['Compile group: standard'],
+    }),
+    compileWithOutputs: async (_p: string, _r?: string) => ({
+      status: 'success' as const,
+      pdfUrl: 'https://example.org/output.pdf',
+      outputFiles: [
+        { path: 'output.pdf', type: 'pdf', url: 'https://example.org/output.pdf' },
+        { path: 'output.log', type: 'log', url: 'https://example.org/output.log' },
+      ],
+    }),
+    compileWithDiagnostics: async (_p: string, resourcePath?: string) => {
+      if (resourcePath === 'broken.tex') {
+        return {
+          status: 'failure' as const,
+          outputFiles: [{ path: 'output.log', type: 'log', url: 'https://example.org/output.log' }],
+          errors: [{ severity: 'error' as const, file: 'broken.tex', line: 12, message: 'Undefined control sequence.', source: '\\badcmd' }],
+          warnings: [{ severity: 'warning' as const, file: 'broken.tex', line: 5, message: 'Overfull \\hbox (4.0pt too wide)' }],
+          logUrl: 'https://example.org/output.log',
+        };
+      }
+      return {
+        status: 'success' as const,
+        pdfUrl: 'https://example.org/output.pdf',
+        outputFiles: [
+          { path: 'output.pdf', type: 'pdf', url: 'https://example.org/output.pdf' },
+          { path: 'output.log', type: 'log', url: 'https://example.org/output.log' },
+        ],
+        errors: [],
+        warnings: [{ severity: 'warning' as const, file: 'main.tex', line: 2, message: 'Overfull \\hbox (2.0pt too wide)' }],
+        logUrl: 'https://example.org/output.log',
+      };
+    },
     uploadFile: record('uploadFile'),
     pushFileOt: async (...args: unknown[]) => {
       writes.push({ method: 'pushFileOt', args });
@@ -261,7 +330,7 @@ test('every tool has annotations; write tools are not read-only and read tools a
   const fake = fakeClient();
   const h = await connect(async () => fake);
   const { tools } = await h.client.listTools();
-  assert.equal(tools.length, 24);
+  assert.equal(tools.length, 27);
   for (const tool of tools) {
     assert.ok(tool.annotations, `${tool.name} has annotations`);
     assert.equal(tool.annotations.openWorldHint, true, `${tool.name} openWorldHint`);
@@ -272,7 +341,7 @@ test('every tool has annotations; write tools are not read-only and read tools a
   for (const name of ['push_file', 'delete_entity', 'rename_entity', 'accept_tracked_changes', 'reject_tracked_changes']) {
     assert.equal(byName.get(name)!.destructiveHint, true, `${name} destructive`);
   }
-  for (const name of ['list_projects', 'get_project_info', 'list_comments', 'list_history', 'get_entities', 'diff_project', 'plan_project_renames', 'compile', 'compile_with_outputs']) {
+  for (const name of ['list_projects', 'get_project_info', 'list_comments', 'list_history', 'read_doc', 'search_project', 'get_outline', 'get_entities', 'diff_project', 'plan_project_renames', 'compile', 'compile_with_outputs']) {
     assert.equal(byName.get(name)!.readOnlyHint, true, `${name} read-only`);
   }
   for (const name of ['add_comment', 'reply_to_comment', 'create_project', 'delete_entity', 'rename_entity']) {
@@ -879,6 +948,81 @@ test('push_file with mode="ot" plans live OT diff and passes expectedVersion to 
   assert.equal(stale.isError, true);
   assert.match(stale.text[0], /changed since the preview/);
   assert.equal(fake.writes.length, 1, 'stale expected_version must not write');
+
+  await h.close();
+});
+
+test('read_doc, search_project, and get_outline are read-only and include UNTRUSTED_CONTENT_NOTICE', async () => {
+  const fake = fakeClient();
+  const h = await connect(async () => fake);
+
+  const doc = await h.call('read_doc', { project_id: PROJECT, remote_path: 'main.tex', start_line: 1, max_lines: 50 });
+  assert.equal(doc.isError, false, doc.text[0]);
+  assert.equal(doc.text.length, 2);
+  assert.equal(doc.text[1], UNTRUSTED_CONTENT_NOTICE);
+  assert.equal(doc.json.path, 'main.tex');
+  assert.equal(doc.json.version, 7);
+  assert.equal(doc.json.start_line, 1);
+  assert.equal(doc.json.total_lines, 2);
+  assert.equal(doc.json.truncated, false);
+  assert.match(doc.json.content, /\\section\{Intro\}/);
+
+  const search = await h.call('search_project', {
+    project_id: PROJECT,
+    query: 'old line',
+    context_lines: 1,
+    path_glob: '*.tex',
+  });
+  assert.equal(search.isError, false, search.text[0]);
+  assert.equal(search.text.length, 2);
+  assert.equal(search.text[1], UNTRUSTED_CONTENT_NOTICE);
+  assert.equal(search.json.totalMatches, 1);
+  assert.deepEqual(search.json.matches[0].before, ['\\section{Intro}']);
+
+  const outline = await h.call('get_outline', { project_id: PROJECT, root_file: 'paper.tex' });
+  assert.equal(outline.isError, false, outline.text[0]);
+  assert.equal(outline.text.length, 2);
+  assert.equal(outline.text[1], UNTRUSTED_CONTENT_NOTICE);
+  assert.equal(outline.json[0].title, 'Intro (paper.tex)');
+  assert.equal(outline.json[0].file, 'paper.tex');
+
+  assert.equal(h.dialogs.length, 0, 'read-only tools must not prompt');
+  await h.close();
+});
+
+test('compile and compile_with_outputs return structured diagnostics by default, including on compile failure', async () => {
+  const fake = fakeClient();
+  const h = await connect(async () => fake);
+
+  const ok = await h.call('compile', { project_id: PROJECT });
+  assert.equal(ok.isError, false, ok.text[0]);
+  assert.equal(ok.json.status, 'success');
+  assert.equal(ok.json.pdfUrl, 'https://example.org/output.pdf');
+  assert.deepEqual(ok.json.errors, []);
+  assert.equal(ok.json.warnings.length, 1);
+
+  const failed = await h.call('compile', { project_id: PROJECT, resource_path: 'broken.tex' });
+  assert.equal(failed.isError, false, failed.text[0]);
+  assert.equal(failed.json.status, 'failure');
+  assert.equal(failed.json.errors.length, 1);
+  assert.equal(failed.json.errors[0].file, 'broken.tex');
+  assert.equal(failed.json.errors[0].line, 12);
+  assert.equal(failed.json.errors[0].source, '\\badcmd');
+
+  const noDiag = await h.call('compile', { project_id: PROJECT, include_diagnostics: false });
+  assert.equal(noDiag.isError, false);
+  assert.equal(noDiag.json.pdfUrl, 'https://example.org/output.pdf');
+  assert.equal(noDiag.json.errors, undefined);
+
+  const outputs = await h.call('compile_with_outputs', { project_id: PROJECT, resource_path: 'broken.tex' });
+  assert.equal(outputs.isError, false);
+  assert.equal(outputs.json.status, 'failure');
+  assert.equal(outputs.json.errors.length, 1);
+
+  const outputsNoDiag = await h.call('compile_with_outputs', { project_id: PROJECT, include_diagnostics: false });
+  assert.equal(outputsNoDiag.isError, false);
+  assert.equal(outputsNoDiag.json.status, 'success');
+  assert.equal(outputsNoDiag.json.errors, undefined);
 
   await h.close();
 });

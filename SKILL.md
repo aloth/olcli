@@ -121,9 +121,11 @@ olcli-mcp
 npx -y --package @aloth/olcli olcli-mcp
 ```
 
-Available MCP tools: `list_projects`, `get_project_info`, `pull_project`, `push_file`, `edit_doc`, `compile`, `download_pdf`, `list_comments`, `list_history`, `get_entities`, `download_file`, `add_comment`, `reply_to_comment`, `resolve_comment`, `delete_entity`, `rename_entity`, `rename_project`, `plan_project_renames`, `compile_with_outputs`, `diff_project`, `create_project`, `accept_tracked_changes`, `reject_tracked_changes`, `suggest_changes` (experimental).
+Available MCP tools: `list_projects`, `get_project_info`, `pull_project`, `push_file`, `read_doc`, `search_project`, `get_outline`, `edit_doc`, `compile`, `download_pdf`, `list_comments`, `list_history`, `get_entities`, `download_file`, `add_comment`, `reply_to_comment`, `resolve_comment`, `delete_entity`, `rename_entity`, `rename_project`, `plan_project_renames`, `compile_with_outputs`, `diff_project`, `create_project`, `accept_tracked_changes`, `reject_tracked_changes`, `suggest_changes` (experimental).
 
-`compile`, `download_pdf` and `compile_with_outputs` accept an optional `resource_path` to compile a specific root document.
+`compile`, `download_pdf` and `compile_with_outputs` accept an optional `resource_path` to compile a specific root document. `compile` and `compile_with_outputs` also parse the LaTeX compile log into structured `errors` and `warnings` by default (`include_diagnostics: true`).
+
+`read_doc` reads a live document (with optional `start_line`, `end_line`, `max_lines`) and returns its `version` for conflict-safe `edit_doc` calls (`expected_version`). `search_project` searches literal text or regex across all text files, and `get_outline` returns the section hierarchy across `\input`/`\include`/`\subfile`.
 
 `diff_project` is the MCP counterpart of `olcli diff`: read-only, fetches the remote fresh on every call, and returns one entry per changed file with `path`, `status`, `binary` and a unified `patch`. Pass `name_only` to drop the patch text. `plan_project_renames` previews bulk renames and never applies them.
 
@@ -304,12 +306,12 @@ zip arxiv.zip *.tex main.bbl figures/*.pdf
 | `olcli diff [project] [dir]` | Content-level diff of local files vs. the live remote |
 | `olcli upload <file> [project]` | Upload a single file (`--to <path>`, `--ot`, `--track`) |
 | `olcli edit <file> [project]` | Edit a text document via real-time OT (`--from`, `--old`/`--new`, `--track`, `--create`, `--dry-run`) |
-| `olcli download <file> [project]` | Download a single file |
+| `olcli download <file> [project]` | Download a single file (`-o -` for stdout, `--lines <start-end>`) |
 | `olcli delete <file> [project]` | Delete a remote file or folder (alias: `rm`) |
 | `olcli rename <old> <new> [project]` | Rename or move a remote file or folder (alias: `mv`); `<new>` with a folder part moves, a trailing `/` moves and keeps the name |
 | `olcli ignored [dir]` | List active ignore patterns |
 | `olcli zip [project]` | Download as zip archive |
-| `olcli compile [project]` | Trigger compilation |
+| `olcli compile [project]` | Trigger compilation with parsed LaTeX diagnostics (`--json`, `--no-diagnostics`, `-r`) |
 | `olcli pdf [project]` | Compile and download PDF |
 | `olcli output [type]` | Download compile outputs |
 | `olcli comments list [project]` | List review comments |
@@ -330,6 +332,8 @@ zip arxiv.zip *.tex main.bbl figures/*.pdf
 | `olcli project rename <newname> [project]` | Rename a project |
 | `olcli project rename-bulk` | Rename many projects by pattern (dry run unless `--yes`) |
 | `olcli project history [project]` | Show who edited the project, when, and which files (`-n`, `--json`) |
+| `olcli project search <query> [project]` | Search across text files in a project (`--regex`, `--case-sensitive`, `--glob`, `-n`, `--json`) |
+| `olcli project outline [project]` | Show LaTeX section outline across `\input`/`\include`/`\subfile` (`-r`, `--json`) |
 
 ## Tips
 

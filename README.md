@@ -92,13 +92,17 @@ Or per command: `olcli --base-url https://latex.example.org list`. The MCP serve
 
 ## Use with Claude Code, Codex and Cursor
 
-olcli ships an MCP server, `olcli-mcp`. Add it directly from the command line:
+olcli ships an MCP server (`olcli-mcp`) plus native plugin manifests for **Claude Code** (`.claude-plugin/`), **Cursor** (`.cursor-plugin/`), and **Codex** (`.codex-plugin/`).
+
+Install as a plugin or register directly from the command line:
 
 ```bash
-# Claude Code
-claude mcp add overleaf -- npx -y --package @aloth/olcli olcli-mcp
+# Claude Code plugin (bundles MCP server + Agent Skill)
+claude plugin marketplace add aloth/olcli
+claude plugin install olcli
 
-# Codex CLI
+# Or register the MCP server directly
+claude mcp add overleaf -- npx -y --package @aloth/olcli olcli-mcp
 codex mcp add overleaf -- npx -y --package @aloth/olcli olcli-mcp
 ```
 
@@ -140,17 +144,19 @@ Inside a pulled directory (it contains `.olcli.json`), the project argument can 
 | `olcli project rename <new> [project]` | Rename the project itself |
 | `olcli project rename-bulk` | Rename many projects by pattern (dry run unless `--yes`) |
 | `olcli project history [project]` | Who edited the project, when, and which files (`-n`, `--json`) |
+| `olcli project search <query> [project]` | Search across text files in the project (`--regex`, `--case-sensitive`, `--glob`, `-n`, `--json`) |
+| `olcli project outline [project]` | LaTeX section outline across `\input`/`\include`/`\subfile` (`-r`, `--json`) |
 | `olcli pull [project] [dir]` | Download project files |
 | `olcli push [dir]` | Upload or OT-edit local changes (`--ot`, `--track`, `--dry-run`, `--all`, `--delete`) |
 | `olcli sync [dir]` | Pull then push, propagating local deletions (`--ot`, `--track`, `--no-delete`, `--dry-run`) |
 | `olcli diff [project] [dir]` | Content diff against the live project (`--name-only`, `--exit-code`, `--latexdiff`, `--pdf`) |
 | `olcli upload <file> [project]` | Upload one file (`--to <path>`, `--ot`, `--track`) |
 | `olcli edit <file> [project]` | Edit a text document via real-time OT (`--from`, `--old`/`--new`, `--track`, `--dry-run`) |
-| `olcli download <file> [project]` | Download one file (`-o`) |
+| `olcli download <file> [project]` | Download one file (`-o -` for stdout, `--lines <start-end>`) |
 | `olcli delete <file> [project]` | Delete a file or folder (alias `rm`) |
 | `olcli rename <old> <new> [project]` | Rename or move a file or folder (alias `mv`) |
 | `olcli zip [project]` | Download the project as a zip archive |
-| `olcli compile [project]` | Compile on Overleaf (`-r <root.tex>`) |
+| `olcli compile [project]` | Compile on Overleaf with LaTeX diagnostics (`-r <root.tex>`, `--json`, `--no-diagnostics`) |
 | `olcli pdf [project]` | Compile and download the PDF (`-o`, `-r`) |
 | `olcli output [type]` | Download compile outputs such as `bbl` or `log` (`--list`) |
 | `olcli comments list [project]` | List comments (`--status`, `--context`, `--changes`, `--json`) |

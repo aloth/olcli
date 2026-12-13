@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "overleaf": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "--package",
+        "@aloth/olcli",
+        "olcli-mcp"
+      ]
+    }
+  }
+}

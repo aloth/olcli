@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.3.0] - 2026-12-13
+
+### Added
+- **Structured LaTeX compile diagnostics (`compileWithDiagnostics`, `parseLatexLog`, `olcli compile --json`, MCP `compile` / `compile_with_outputs`)** - parses Overleaf/TeX Live compile logs (`pdflatex`, `xelatex`, `lualatex`, `biber`, `bibtex`, `latexmk`) into structured `errors` and `warnings` with `file`, `line`, `severity`, and `message`. `olcli compile` now prints `file:line: message` diagnostics on failures or warnings and supports `--json` and `--no-diagnostics`; MCP `compile` and `compile_with_outputs` include structured diagnostics by default (`include_diagnostics: true`) even when compilation fails
+- **Live document reading, remote project search, and LaTeX outline across Library, MCP, and CLI** - adds read-only MCP tools `read_doc` (live socket read with 1-based `start_line`/`end_line`/`max_lines` and document `version` for conflict-safe `edit_doc`'s `expected_version`), `search_project` (literal or regex search across editable project files with glob and context lines), and `get_outline` (`\part` through `\paragraph` across `\input`/`\include`/`\subfile` with cycle protection). Exposed on `OverleafClient` (`readDocRange`, `searchProject`, `getProjectOutline`, plus pure helpers `sliceTextLines`, `searchProjectFiles`, `parseLatexOutline`) and in the CLI via `olcli download <file> -o - --lines <start-end>`, `olcli project search <query>`, and `olcli project outline` (keeping the 22 top-level commands unchanged)
+- **Native AI agent plugin manifests (`.claude-plugin/`, `.cursor-plugin/`, `.codex-plugin/`)** - bundles `olcli-mcp` with `SKILL.md` for one-step plugin/marketplace installation in Claude Code, Cursor, and Codex
+
 ## [1.2.1] - 2026-12-12
 
 ### Security

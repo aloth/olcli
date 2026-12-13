@@ -1,0 +1,34 @@
+{
+  "name": "olcli",
+  "version": "1.3.0",
+  "description": "Read, search, edit, compile, and review Overleaf LaTeX projects live alongside collaborators via MCP (overleaf.com and self-hosted Community Edition). Bundles olcli-mcp with write confirmation and the Overleaf skill.",
+  "author": {
+    "name": "Alexander Loth",
+    "url": "https://alexloth.com"
+  },
+  "homepage": "https://aloth.github.io/olcli/",
+  "repository": "https://github.com/aloth/olcli",
+  "license": "MIT",
+  "keywords": [
+    "overleaf",
+    "latex",
+    "mcp",
+    "cli",
+    "real-time",
+    "collaboration",
+    "academic-writing"
+  ],
+  "skills": "./SKILL.md",
+  "mcpServers": "./.codex-plugin/mcp.json",
+  "interface": {
+    "displayName": "olcli (Overleaf)",
+    "shortDescription": "Read, search, edit, compile, and review Overleaf projects",
+    "developerName": "Alexander Loth",
+    "category": "Productivity",
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
+    "websiteURL": "https://aloth.github.io/olcli/"
+  }
+}

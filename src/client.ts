@@ -62,6 +62,19 @@ import {
 } from './ot-edit.js';
 import { matchProject } from './project-match.js';
 import { CaptchaRequiredError, HttpStatusError, ProjectOwnerOnlyError, SessionExpiredError, httpError, isAuthStatus } from './errors.js';
+import {
+  parseLatexLog,
+  parseLatexOutline,
+  searchProjectFiles,
+  sliceTextLines,
+  type LatexDiagnostic,
+  type LatexOutlineEntry,
+  type ParseLatexOutlineOptions,
+  type ProjectSearchOptions,
+  type ProjectSearchResult,
+  type ProjectTextFile,
+  type SliceTextLinesOptions,
+} from './latex-diagnostics.js';
 
 // Read version from package.json
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -464,6 +477,29 @@ export interface DocState {
   version: number;
   type: 'sharejs-text-ot' | 'history-ot';
   permissionsLevel?: string;
+}
+
+export interface ReadDocRangeOptions extends SliceTextLinesOptions {
+  /** Optional pre-fetched project info (avoids extra lookup when already loaded). */
+  projectInfo?: ProjectInfo;
+}
+
+export interface DocRangeState extends DocState {
+  startLine: number;
+  endLine: number;
+  totalLines: number;
+  truncated: boolean;
+}
+
+export interface CompileDiagnosticsResult {
+  status: 'success' | 'failure' | 'error';
+  pdfUrl?: string;
+  outputFiles: { path: string; type: string; url: string }[];
+  errors: LatexDiagnostic[];
+  warnings: LatexDiagnostic[];
+  logUrl?: string;
+  /** Set when compilation failed and a specific root document was requested. */
+  failureHint?: string;
 }
 
 /** Input describing either a full-content replacement or a surgical find-and-replace. */
@@ -3797,6 +3833,79 @@ export class OverleafClient {
   }
 
   /**
+   * Read a 1-based line slice of an editable text document over the live
+   * collaboration socket. Leaves `readDoc` unchanged for backwards compatibility.
+   */
+  async readDocRange(
+    projectId: string,
+    filePath: string,
+    options: ReadDocRangeOptions = {}
+  ): Promise<DocRangeState> {
+    const doc = await this.readDoc(projectId, filePath, { projectInfo: options.projectInfo });
+    const sliced = sliceTextLines(doc.content, {
+      startLine: options.startLine,
+      endLine: options.endLine,
+      maxLines: options.maxLines,
+    });
+    return {
+      ...doc,
+      content: sliced.content,
+      startLine: sliced.startLine,
+      endLine: sliced.endLine,
+      totalLines: sliced.totalLines,
+      truncated: sliced.truncated,
+    };
+  }
+
+  /**
+   * Extract editable UTF-8 text files from a project zip archive.
+   * Skips binary files and files larger than 2 MB.
+   */
+  private async extractProjectTextFiles(projectId: string): Promise<ProjectTextFile[]> {
+    const MAX_TEXT_FILE_BYTES = 2 * 1024 * 1024;
+    const zipBuffer = await this.downloadProject(projectId);
+    const AdmZip = (await import('adm-zip')).default;
+    const zip = new AdmZip(zipBuffer);
+    const files: ProjectTextFile[] = [];
+    for (const entry of zip.getEntries()) {
+      if (entry.isDirectory) continue;
+      const buf = entry.getData();
+      if (buf.length > MAX_TEXT_FILE_BYTES) continue;
+      if (!isEditableTextBuffer(buf)) continue;
+      files.push({
+        path: normalizeRemotePath(entry.entryName),
+        content: buf.toString('utf-8'),
+      });
+    }
+    return files;
+  }
+
+  /**
+   * Search across all editable text files in an Overleaf project.
+   * Downloads the project archive once (single HTTP request).
+   */
+  async searchProject(
+    projectId: string,
+    query: string,
+    options: ProjectSearchOptions = {}
+  ): Promise<ProjectSearchResult> {
+    const files = await this.extractProjectTextFiles(projectId);
+    return searchProjectFiles(files, query, options);
+  }
+
+  /**
+   * Extract the LaTeX section outline across `\input`/`\include`/`\subfile`
+   * directives in an Overleaf project. Downloads the project archive once.
+   */
+  async getProjectOutline(
+    projectId: string,
+    options: ParseLatexOutlineOptions = {}
+  ): Promise<LatexOutlineEntry[]> {
+    const files = await this.extractProjectTextFiles(projectId);
+    return parseLatexOutline(files, options);
+  }
+
+  /**
    * Compute the OT operations and unified diff for an edit without writing
    * anything to Overleaf. Supports both `sharejs-text-ot` and `history-ot`
    * documents. Useful for `--dry-run` previews and MCP confirmation dialogs.
@@ -4400,6 +4509,40 @@ export class OverleafClient {
         url: `${this.baseUrl}${f.url}${qs}`
       })),
       failureHint: data.status !== 'success' && resourcePath ? RESOURCE_PATH_FAILURE_HINT : undefined
+    };
+  }
+
+  /**
+   * Compile project, fetch the LaTeX `.log` output (when available), and return
+   * structured errors and warnings alongside status, PDF URL, and output files.
+   */
+  async compileWithDiagnostics(projectId: string, resourcePath?: string): Promise<CompileDiagnosticsResult> {
+    const compiled = await this.compileWithOutputs(projectId, resourcePath);
+    const logFile = compiled.outputFiles.find((f) => f.path === 'output.log')
+      || compiled.outputFiles.find((f) => f.type === 'log')
+      || compiled.outputFiles.find((f) => f.path.toLowerCase().endsWith('.log'));
+
+    let errors: LatexDiagnostic[] = [];
+    let warnings: LatexDiagnostic[] = [];
+    if (logFile) {
+      try {
+        const logBuf = await this.downloadOutputFile(logFile.url);
+        const parsed = parseLatexLog(logBuf.toString('utf-8'));
+        errors = parsed.errors;
+        warnings = parsed.warnings;
+      } catch {
+        // Gracefully return empty diagnostics if log download fails
+      }
+    }
+
+    return {
+      status: compiled.status,
+      ...(compiled.pdfUrl ? { pdfUrl: compiled.pdfUrl } : {}),
+      outputFiles: compiled.outputFiles,
+      errors,
+      warnings,
+      ...(logFile ? { logUrl: logFile.url } : {}),
+      ...(compiled.failureHint ? { failureHint: compiled.failureHint } : {}),
     };
   }
 

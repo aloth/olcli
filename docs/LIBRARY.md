@@ -26,6 +26,10 @@ await client.uploadFile(projectId, null, 'main.tex', readFileSync('main.tex'));
 
 const comments = await client.listComments(projectId, { status: 'open' });
 const history = await client.listHistory(projectId, { limit: 20 });
+const diag = await client.compileWithDiagnostics(projectId);
+const slice = await client.readDocRange(projectId, 'main.tex', { startLine: 1, maxLines: 100 });
+const hits = await client.searchProject(projectId, '\\cite{', { pathGlob: '*.tex' });
+const outline = await client.getProjectOutline(projectId);
 ```
 
 ## Available exports
@@ -45,12 +49,18 @@ import {
   TrackedChange, ListTrackedChangesOptions, ProjectReview, RejectConflictError,
   SuggestionEdit, SuggestionResult, SuggestionOutcome, SuggestionPlan, SuggestionPermissionError,
   // Real-time OT text editing (sharejs-text-ot and history-ot)
-  DocState, DocEditInput, EditDocOptions, DocEditPlan, DocEditResult,
+  DocState, ReadDocRangeOptions, DocRangeState, CompileDiagnosticsResult,
+  DocEditInput, EditDocOptions, DocEditPlan, DocEditResult,
   PushFileOtOptions, PushFileOtResult,
   OtEditConflictError, OtPermissionError, OtUnsupportedFormatError,
   computeTextOps, chunkTextOps, planSearchReplace, merge3Way,
   buildHistoryOtOperations, applyHistoryOtTextOperation, extractHistoryOtVisibleContent,
   isEditableTextBuffer, normalizeLineEndings, renderDocEditDiff,
+  // LaTeX diagnostics, line slicing, section outline, and project search
+  parseLatexLog, sliceTextLines, parseLatexOutline, searchProjectFiles,
+  LatexDiagnostic, LatexLogDiagnostics, SliceTextLinesOptions, TextSliceResult,
+  ProjectTextFile, LatexOutlineEntry, ParseLatexOutlineOptions,
+  ProjectSearchOptions, ProjectSearchMatch, ProjectSearchResult,
   // Config utilities
   getBaseUrl, setBaseUrl, getSessionCookie, setSessionCookie,
   getSessionCookieName, setSessionCookieName, getCsrf, setCsrf,
