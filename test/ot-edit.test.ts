@@ -986,3 +986,26 @@ test('olcli edit validates --expected-version and documents non-upload OT flags 
   assert.match(help.stdout, /--json/);
   assert.doesNotMatch(help.stdout, /\u2014/);
 });
+
+test('guarded edits refuse replacement documents and multiple batches before sending', async () => {
+  const { client, state } = makeOtClient('hello there');
+  for (const options of [{ guardedDocId: 'other' }, { guardedDocId: 'd1', maxBatchBytes: 256 }]) {
+    await assert.rejects(client.editDoc('p1', 'main.tex', { oldText: 'hello', newText: 'z'.repeat(1000) }, {
+      expectedVersion: 10, verify: true, ...options,
+    }), OtEditConflictError);
+  }
+  assert.equal(state.otUpdates.length, 0);
+});
+
+test('guarded suggestion verifies tracking, not just visible text', async () => {
+  const options = { guardedDocId: 'd1', expectedVersion: 10, verify: true, track: true };
+  const edit = { oldText: 'hello', newText: 'hello world' };
+  // The ShareJS fake applies the text without recording any ranges.
+  const plain = makeOtClient('hello there');
+  await assert.rejects(plain.client.editDoc('p1', 'main.tex', edit, options), /Tracking verification failed/);
+  assert.equal(plain.state.otUpdates.length, 1);
+  const history = makeOtClient('hello there', { type: 'history-ot', accountUserId: 'me' });
+  const result = await history.client.editDoc('p1', 'main.tex', edit, options);
+  assert.equal(result.finalContent, 'hello world there');
+  assert.equal(result.versionAfter, 11);
+});

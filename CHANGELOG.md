@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- [Guarded MCP editing](docs/MCP.md#guarded-editing) limits writes to approved projects and requires a fresh read, a unique excerpt and confirmation for both tracked suggestions and direct edits. The server checks the revision again after confirmation and verifies the result.
+
 ## [1.3.0] - 2026-12-13
 
 ### Added
