@@ -514,6 +514,8 @@ export interface EditDocOptions {
   createIfMissing?: boolean;
   /** Refuse to write if the remote doc version changed since previewing. */
   expectedVersion?: number;
+  /** Guard a confirmed single-batch edit against document replacement and concurrent changes. */
+  guardedDocId?: string;
   /**
    * Last-synced base text for 3-way merging full-content edits against
    * concurrent remote collaborator edits. Non-overlapping edits merge cleanly;
@@ -4006,6 +4008,9 @@ export class OverleafClient {
     const maxBatchBytes = options.maxBatchBytes ?? DEFAULT_MAX_OT_BATCH_BYTES;
 
     const entity = this.findExactEntity(projectInfo, normalized);
+    if (options.guardedDocId !== undefined && entity?.id !== options.guardedDocId) {
+      throw new OtEditConflictError('Document replaced since preview. Nothing written');
+    }
     let created = false;
     let docId: string;
     let resolvedPath = normalized;
@@ -4100,6 +4105,10 @@ export class OverleafClient {
       let concurrentEditObserved = this.hasConcurrentOpAfterJoin(session, docId, joined);
       let sentBatchCount = batches.length;
 
+      if (options.guardedDocId !== undefined && (concurrentEditObserved || batches.length !== 1)) {
+        throw new OtEditConflictError('Concurrent change or multiple batches. Nothing written');
+      }
+
       if (joined.type === 'history-ot') {
         let tracking: { userId: string; ts: string } | undefined;
         if (tracked) {
@@ -4112,6 +4121,9 @@ export class OverleafClient {
           tracking = { userId, ts: new Date().toISOString() };
         }
         const historyOps = buildHistoryOtOperations(this.extractHistoryOtSnapshot(joined), batches, tracking, maxBatchBytes);
+        if (options.guardedDocId !== undefined && historyOps.length !== 1) {
+          throw new OtEditConflictError('Tracked edit requires multiple batches. Nothing written');
+        }
         sentBatchCount = historyOps.length;
         if (historyOps.length > 1 && concurrentEditObserved) {
           throw new OtEditConflictError(
@@ -4186,6 +4198,17 @@ export class OverleafClient {
           throw new OtEditConflictError(
             `${resolvedPath}: post-write verification mismatch (expected ${computed.after.length} chars, remote has ${actualVisible.length} chars at v${readBack.version})`
           );
+        }
+        if (options.guardedDocId !== undefined && tracked) {
+          // Reconstruct the text with all suggestions removed, in memory.
+          // A successful text write alone is not proof that tracking worked.
+          const original = (doc: JoinedDocument) => {
+            const { changes, visibleContent } = this.docTrackedChanges(doc);
+            return planRejection(visibleContent, changes).content;
+          };
+          if (original(joined) !== original(readBack)) {
+            throw new OtEditConflictError('Tracking verification failed. The edit may have landed. Inspect before proceeding');
+          }
         }
         finalContent = actualVisible;
         finalVersion = readBack.version;

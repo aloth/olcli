@@ -100,7 +100,10 @@ async function getClient(): Promise<OverleafClient> {
 // MCP server setup: the tools live in mcp-server.ts
 // ---------------------------------------------------------------------------
 
-const server = createOlcliMcpServer({ getClient });
+const server = createOlcliMcpServer({
+  getClient,
+  guarded: process.argv.slice(2).includes('--guarded'),
+});
 
 // ---------------------------------------------------------------------------
 // Start

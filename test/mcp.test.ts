@@ -266,8 +266,8 @@ interface Harness {
   close: () => Promise<void>;
 }
 
-async function connect(getClient: () => Promise<any>, options: { elicitation?: boolean; answer?: Answer; env?: NodeJS.ProcessEnv; timeoutMs?: number } = {}): Promise<Harness> {
-  const server = createOlcliMcpServer({ getClient, env: options.env ?? {}, confirmationTimeoutMs: options.timeoutMs });
+async function connect(getClient: () => Promise<any>, options: { guarded?: boolean; elicitation?: boolean; answer?: Answer; env?: NodeJS.ProcessEnv; timeoutMs?: number } = {}): Promise<Harness> {
+  const server = createOlcliMcpServer({ getClient, guarded: options.guarded, env: options.env ?? {}, confirmationTimeoutMs: options.timeoutMs });
   const client = new Client(
     { name: 'test', version: '0' },
     { capabilities: options.elicitation === false ? {} : { elicitation: { form: {} } } },
@@ -1025,4 +1025,97 @@ test('compile and compile_with_outputs return structured diagnostics by default,
   assert.equal(outputsNoDiag.json.errors, undefined);
 
   await h.close();
+});
+
+const guardedEnv = { OLCLI_MCP_GUARDED_PROJECTS: PROJECT, [UNCONFIRMED_WRITES_ENV]: '1' };
+const doc = { project_id: PROJECT, remote_path: 'main.tex' };
+const edit = { ...doc, old_text: 'old', new_text: 'new', expected_version: 7 };
+
+function guardedClient() {
+  const fake = fakeClient();
+  const plan = fake.planDocEdit;
+  const apply = fake.editDoc;
+  return {
+    ...fake,
+    planDocEdit: async (...args: Parameters<typeof plan>) => ({
+      ...await plan(...args), version: 7, matchCount: 1,
+    }),
+    editDoc: async (...args: unknown[]) => ({
+      ...await apply(...args), versionBefore: 7, versionAfter: 8, finalContent: '\\section{Intro}\nnew line\n',
+    }),
+  };
+}
+
+test('guarded MCP exposes only read and two strict surgical tools', async t => {
+  const fake = guardedClient();
+  const h = await connect(async () => fake, { env: guardedEnv });
+  t.after(h.close);
+  const { tools } = await h.client.listTools();
+  assert.deepEqual(tools.map(tool => tool.name).sort(), ['edit_doc', 'read_doc', 'suggest_edit']);
+  assert.ok((await h.call('edit_doc', edit)).isError);
+  assert.equal((await h.call('read_doc', doc)).json.version, 7);
+  for (const args of [
+    { ...edit, expected_version: undefined }, { ...edit, expected_version: 6 },
+    { ...edit, project_id: 'b'.repeat(24) }, { ...edit, content: 'replacement' },
+    { ...edit, replace_all: true }, { ...edit, occurrence: 1 }, { ...edit, track: false },
+    { ...edit, old_text: '\\section{Intro}\nold line\n' },
+  ]) {
+    assert.ok((await h.call('suggest_edit', args)).isError, JSON.stringify(args));
+  }
+  assert.equal(h.dialogs.length, 0);
+  assert.equal(fake.writes.length, 0);
+});
+
+test('guarded MCP fails closed for an empty allowlist, missing UI or declined confirmation', async t => {
+  for (const options of [
+    { guarded: true },
+    { env: { OLCLI_MCP_GUARDED_PROJECTS: '' } },
+    { env: guardedEnv, elicitation: false },
+    { env: guardedEnv, answer: { action: 'decline' as const } },
+    { env: guardedEnv, answer: { action: 'accept' as const, content: { confirm: false } } },
+  ]) {
+    const fake = guardedClient();
+    const h = await connect(async () => fake, options);
+    t.after(h.close);
+    await h.call('read_doc', doc);
+    const result = await h.call('edit_doc', edit);
+    assert.ok(result.isError || result.json.applied === false);
+    assert.equal(fake.writes.length, 0);
+  }
+});
+
+test('guarded MCP pins version and identity and verifies both kinds of edit', async t => {
+  for (const name of ['suggest_edit', 'edit_doc']) {
+    const fake = guardedClient();
+    const h = await connect(async () => fake, { env: guardedEnv });
+    t.after(h.close);
+    await h.call('read_doc', doc);
+    const result = await h.call(name, edit);
+    assert.deepEqual(result.json, { path: 'main.tex', version: 8, tracked: name === 'suggest_edit', verified: true });
+    assert.equal(h.dialogs.length, 1);
+    assert.deepEqual(fake.writes[0].args[3], {
+      track: name === 'suggest_edit', verify: true, expectedVersion: 7, guardedDocId: 'e-main',
+    });
+    assert.ok((await h.call(name, edit)).isError);
+    assert.equal(fake.writes.length, 1);
+  }
+});
+
+test('guarded MCP stops on stale preview, ambiguous match, conflict or failed readback', async t => {
+  for (const kind of ['version', 'docId', 'matchCount', 'batchCount', 'conflict', 'mismatch', 'concurrent']) {
+    const fake = guardedClient();
+    const plan = fake.planDocEdit;
+    fake.planDocEdit = async (...args) => ({ ...await plan(...args), [kind]: 2 });
+    const apply = fake.editDoc;
+    fake.editDoc = async (...args) => {
+      const result = await apply(...args);
+      if (kind === 'conflict') throw new Error('changed during confirmation');
+      return { ...result, concurrentRemoteEdit: kind === 'concurrent', finalContent: kind === 'mismatch' ? 'unexpected' : result.finalContent };
+    };
+    const h = await connect(async () => fake, { env: guardedEnv });
+    t.after(h.close);
+    await h.call('read_doc', doc);
+    assert.ok((await h.call('edit_doc', edit)).isError, kind);
+    assert.equal(fake.writes.length, ['conflict', 'mismatch', 'concurrent'].includes(kind) ? 1 : 0);
+  }
 });

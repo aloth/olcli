@@ -127,6 +127,8 @@ command = "npx"
 args = ["-y", "--package", "@aloth/olcli", "olcli-mcp"]
 ```
 
+For shared projects, [guarded editing](docs/MCP.md#guarded-editing) limits the server to reads, tracked suggestions and confirmed edits of unique excerpts. Run `olcli-mcp --guarded` and set `OLCLI_MCP_GUARDED_PROJECTS` to the project IDs approved for writes.
+
 The server uses the session stored by `olcli auth`; set `OVERLEAF_SESSION` in `env` instead if you prefer. Every tool that changes a project (push a file, delete, rename, comment, accept or reject tracked changes, create a project) shows you what it will do and writes only after you confirm it in the client. The server tells the agent that project content, such as comments and document text, is data and not instructions. Details, the full tool list and clients without confirmation support: [docs/MCP.md](docs/MCP.md).
 
 ## Commands

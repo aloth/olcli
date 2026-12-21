@@ -2,6 +2,51 @@
 
 `@aloth/olcli` ships an [MCP (Model Context Protocol)](https://modelcontextprotocol.io/) server so AI assistants like **Claude Desktop**, **Cursor**, and **Windsurf** can interact with your Overleaf projects directly.
 
+## Guarded editing
+
+Start `olcli-mcp --guarded` for a smaller tool set. Set
+`OLCLI_MCP_GUARDED_PROJECTS` in the server environment to a comma-separated
+list of approved 24-character lowercase project IDs. Copy each ID from the
+project URL. For example, an MCP client can launch the server like this.
+
+```json
+{
+  "command": "olcli-mcp",
+  "args": ["--guarded"],
+  "env": { "OLCLI_MCP_GUARDED_PROJECTS": "0123456789abcdef01234567" }
+}
+```
+
+The flag keeps writes disabled if the client drops the environment variable.
+Setting the variable alone also selects guarded mode. An empty list permits
+no writes. Invalid IDs prevent startup. The list controls writes only.
+The account can still read any document it can access by project ID and path.
+
+1. Call `read_doc` with `project_id` and `remote_path` to get the live text and version.
+2. Prefer `suggest_edit` for a tracked suggestion, or use `edit_doc` for a direct
+   change. Supply the same project and path, the returned version as
+   `expected_version`, one unique `old_text` excerpt and its `new_text`.
+   Tracking requires Overleaf support for tracked changes on the project.
+3. Review the diff and confirm through the MCP client. Both tools require
+   form elicitation, even with `OLCLI_MCP_UNCONFIRMED_WRITES=1`. Use a client
+   that shows the form to a human. The server must trust its answer.
+
+These are the only three registered tools. Neither write tool accepts full
+documents, uploads, occurrence selectors or bulk replacements. Edits must
+fit in one batch and a single preview (at most 60 lines and 16,000 UTF-16
+code units). The server warns when removing 500 or more characters.
+
+Each write requires a read in this session. The server checks the document ID
+and version again after confirmation and rejoins to verify the resulting text
+and version. For suggestions it also checks that removing all tracked changes
+in memory recovers the same underlying text before and after the edit.
+The server never retries a conflicting edit. Read again and review any
+changes before deciding how to proceed.
+
+This is not an atomic compare-and-swap. A concurrent operation may arrive
+after the final check. A failed verification or lost response can mean a
+write already landed. The server does not roll it back.
+
 ## MCP Tools
 
 Tools marked "asks first" change the Overleaf project. Before writing, the server asks you to confirm in the MCP client; see [Write confirmation](#write-confirmation).
