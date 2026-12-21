@@ -2,10 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [1.4.0] - 2026-12-21
 
 ### Added
-- [Guarded MCP editing](docs/MCP.md#guarded-editing) limits writes to approved projects and requires a fresh read, a unique excerpt and confirmation for both tracked suggestions and direct edits. The server checks the revision again after confirmation and verifies the result.
+- **[Guarded MCP editing](docs/MCP.md#guarded-editing)** - start `olcli-mcp --guarded` to expose only `read_doc`, `suggest_edit`, and `edit_doc`. Set `OLCLI_MCP_GUARDED_PROJECTS` to allow writes to specific projects. Each edit requires a prior read, a matching version, a unique excerpt, and explicit confirmation of the complete diff. The server refuses previews that cannot fit and checks the result after writing. The standard tool set is unchanged.
+
+### Contributors
+
+- [@williamcodes](https://github.com/williamcodes) - added guarded MCP editing for shared Overleaf projects ([#79](https://github.com/aloth/olcli/pull/79))
 
 ## [1.3.0] - 2026-12-13
 

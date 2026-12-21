@@ -1,6 +1,6 @@
 {
   "name": "olcli",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "The olcli plugin for Cursor: Overleaf MCP server (live OT editing, read/search/outline, compile diagnostics, comments, tracked changes) and Agent Skill.",
   "owner": {
     "name": "Alexander Loth",
@@ -11,7 +11,7 @@
       "name": "olcli",
       "source": "./",
       "description": "Read, search, edit, compile, and review Overleaf LaTeX projects live alongside collaborators via MCP (overleaf.com and self-hosted Community Edition).",
-      "version": "1.3.0",
+      "version": "1.4.0",
       "author": {
         "name": "Alexander Loth",
         "url": "https://alexloth.com"

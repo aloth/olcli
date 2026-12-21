@@ -1,7 +1,7 @@
 {
   "name": "olcli",
   "displayName": "olcli (Overleaf CLI & MCP)",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Read, search, edit, compile, and review Overleaf LaTeX projects live alongside collaborators via MCP (overleaf.com and self-hosted Community Edition). Bundles olcli-mcp with write confirmation and the Overleaf skill.",
   "author": {
     "name": "Alexander Loth",
