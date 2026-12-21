@@ -113,6 +113,14 @@ fetches the remote fresh rather than comparing against the last pull.
 Reading the whole project is one request, not one per file: `downloadProject()`
 returns the entire project as a zip. `pull`, `sync` and `diff` all use it.
 
+## Guarded MCP writes
+
+`mcp.ts` passes `--guarded` to `createOlcliMcpServer` in `mcp-server.ts`. The presence of `OLCLI_MCP_GUARDED_PROJECTS` also selects [guarded mode](MCP.md#guarded-editing). Both modes register `read_doc`. The guarded branch then registers only `suggest_edit` and its own strict `edit_doc` and returns before standard tool registration. Adding a standard tool does not expose it in guarded mode. The project ID check applies to writes, not reads.
+
+The server stores the latest successful read's document ID and version in memory under the exact project ID and path, not a range of lines. It calls `planDocEdit()` against live text, checks identity, version, unique match and preview limits, then asks for form confirmation. A newer read invalidates a pending preview. The server consumes the read before calling `editDoc()` with `guardedDocId`, `expectedVersion`, `verify: true` and the tool's tracking mode. It never creates a document or falls back to upload.
+
+`client.ts` rechecks identity and version, refuses a known concurrent edit or multiple batches before sending, then rejoins for verification. For tracked edits it also compares the underlying text with all suggestions removed in memory. The server checks the result against the preview and expects exactly one version increment. This detects conflicts but cannot make the final check and write atomic or roll back an edit that already landed.
+
 ## The transport
 
 Everything goes through one private method, `httpRequest()`, built on
@@ -159,8 +167,8 @@ should go.
 | Module | Binary |
 |---|---|
 | `cli.ts` | `olcli` — argument parsing and terminal output |
-| `mcp.ts` | `olcli-mcp` — the same operations as MCP tools |
-| `mcp-server.ts` | The MCP tools behind `olcli-mcp`, including the write confirmation; `mcp.ts` connects it to stdio |
+| `mcp.ts` | `olcli-mcp` authentication, `--guarded` flag and stdio transport |
+| `mcp-server.ts` | Standard and guarded tool registration, read state, write policy and confirmation |
 | `remote-helper.ts` | `git-remote-overleaf` — `gitremote-helpers(7)` protocol |
 | `index.ts` | The programmatic API re-exported from the package root |
 

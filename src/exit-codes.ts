@@ -123,8 +123,16 @@ variable over the stored config.
                           (localhost and 127.0.0.1 are always direct)
   NO_COLOR                turn off color, like --no-color
 
-The MCP server (olcli-mcp) also reads OLCLI_MCP_UNCONFIRMED_WRITES, and the
-git remote helper reads GIT_REMOTE_OVERLEAF_DEBUG, OLCLI_OT_PUSH and
+MCP server (olcli-mcp):
+  OLCLI_MCP_GUARDED_PROJECTS
+                          select guarded mode; comma-separated project IDs
+                          limit writes, not reads. An empty list permits no
+                          writes. Use --guarded to keep this mode if unset.
+  OLCLI_MCP_UNCONFIRMED_WRITES
+                          1 disables confirmation in standard mode only.
+See docs/MCP.md for client setup and confirmation requirements.
+
+The git remote helper reads GIT_REMOTE_OVERLEAF_DEBUG, OLCLI_OT_PUSH and
 OLCLI_OT_TRACK; see docs/CONFIGURATION.md.
 `;
 

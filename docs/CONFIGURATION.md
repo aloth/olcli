@@ -70,8 +70,11 @@ olcli reads these. The MCP server and the git remote helper read the same sessio
 | `OLCLI_BROWSER` | Browser for `olcli auth --browser` (an executable, or a macOS `.app` bundle) when it is not found in the usual places |
 | `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY` | Proxy for https:// and http:// instances, and hosts that bypass it; lower-case names take precedence. Loopback is always direct |
 | `NO_COLOR` | Turn off color, like `--no-color` |
-| `OLCLI_MCP_UNCONFIRMED_WRITES` | MCP server only: `1` turns off write confirmation, see [MCP.md](MCP.md#write-confirmation) |
+| `OLCLI_MCP_GUARDED_PROJECTS` | MCP server only: setting this variable, even to an empty string, selects [guarded editing](MCP.md#guarded-editing). Comma-separated project IDs permit writes, never restrict reads. Each nonempty ID must be 24 lowercase hexadecimal characters or startup fails. |
+| `OLCLI_MCP_UNCONFIRMED_WRITES` | Standard MCP server only: `1`, `true` or `yes` disables [write confirmation](MCP.md#write-confirmation). Ignored in guarded mode. |
 | `GIT_REMOTE_OVERLEAF_DEBUG` | Git remote helper only: `1` prints protocol debug output, see [GIT-REMOTE.md](GIT-REMOTE.md#debugging) |
+
+Use `olcli-mcp --guarded` even when setting the project list so writes stay disabled if the client drops the variable. With `--guarded` and no list, or with an empty list, no project is writable. To run the standard server, omit the flag and **unset** `OLCLI_MCP_GUARDED_PROJECTS`. Restart the server after changing its environment. See the [client configuration example](MCP.md#start-with-a-write-permit-list).
 
 ## Ignoring files
 

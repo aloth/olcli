@@ -73,6 +73,14 @@ import {
 } from '@aloth/olcli';
 ```
 
+## Live edits and guarded MCP
+
+[Guarded MCP](MCP.md#guarded-editing) uses `client.planDocEdit()` to preview a replacement and `client.editDoc()` to apply it. Its `suggest_edit` tool sets `track: true` for a new edit. It does not call the experimental `suggestChanges()` method below, which works on edits already pushed.
+
+For an existing document, `EditDocOptions.expectedVersion` checks the revision and `guardedDocId` checks that the path still refers to the same document. The latter also requires a single batch for a change. Set `verify: true` to read back the result. These checks do not make the write atomic. A verification error can occur after a successful write, so inspect the live document before trying again.
+
+Direct library calls do not enforce the MCP project list, prior read, excerpt and preview limits or user confirmation. Applications calling the library must enforce their own write policy.
+
 ## Turning pushed edits into suggestions (experimental)
 
 `client.suggestChanges(projectId, path, edits)` turns edits that are already on Overleaf as plain text, for example pushed through git, `olcli push` or a sync, into tracked changes that collaborators can accept or reject. Each edit is `{ before, deleted, inserted, after, hint? }`: the old and the new text with some unchanged text around it, and optionally the approximate offset of the edit; the nearest match wins. `client.planSuggestions(projectId, path, edits)` reports what would happen without writing.

@@ -93,9 +93,12 @@ test('olcli help exit-codes and olcli help environment print the topics', () => 
 
   const env = olcli(['help', 'environment']);
   assert.equal(env.status, 0, env.stderr);
-  for (const name of ['OVERLEAF_SESSION', 'OVERLEAF_BASE_URL', 'OVERLEAF_COOKIE_NAME', 'OVERLEAF_TIMEOUT', 'OLCLI_CONCURRENCY', 'OLCLI_BROWSER', 'HTTPS_PROXY', 'NO_PROXY', 'NO_COLOR']) {
+  for (const name of ['OVERLEAF_SESSION', 'OVERLEAF_BASE_URL', 'OVERLEAF_COOKIE_NAME', 'OVERLEAF_TIMEOUT', 'OLCLI_CONCURRENCY', 'OLCLI_BROWSER', 'HTTPS_PROXY', 'NO_PROXY', 'NO_COLOR', 'OLCLI_MCP_GUARDED_PROJECTS', 'OLCLI_MCP_UNCONFIRMED_WRITES']) {
     assert.match(env.stdout, new RegExp(`\\b${name}\\b`));
   }
+
+  assert.match(env.stdout, /limit writes, not reads/);
+  assert.match(env.stdout, /standard mode only/);
 
   // Global options before `help` are skipped; an unknown topic is still a usage error.
   assert.equal(olcli(['--verbose', 'help', 'exit-codes']).status, 0);

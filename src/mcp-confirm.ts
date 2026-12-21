@@ -173,6 +173,18 @@ export function diffBlock(diff: string, maxLines = MAX_DIFF_LINES): string {
   return textBlock(diff.replace(/^=+\n/, ''), maxLines, 'diff');
 }
 
+/** Guarded confirmation must never hide the changed suffix of a long line. */
+export function guardedDiffBlock(diff: string): string {
+  const limit = 16000;
+  const tooLarge = 'Cannot show the complete diff. Select a smaller excerpt';
+  if (!diff.trim() || diff.length > limit || diff.split('\n').length > MAX_DIFF_LINES) {
+    throw new Error(tooLarge);
+  }
+  const block = fenced(revealInvisible(diff), 'diff');
+  if (block.length > limit) throw new Error(tooLarge);
+  return block;
+}
+
 /** One line per tracked change, in document order: location, kind, author, text. */
 export function formatChangeList(changes: TrackedChange[], max = MAX_LISTED_CHANGES): string {
   const ordered = [...changes].sort((a, b) => a.path.localeCompare(b.path) || a.position - b.position);

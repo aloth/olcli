@@ -18,6 +18,7 @@ import {
 } from '../src/mcp-confirm.js';
 import { OverleafClient } from '../src/client.js';
 import { applyTextOps } from '../src/tracked-changes.js';
+import { planSearchReplace, renderDocEditDiff } from '../src/ot-edit.js';
 import { planEntityMove } from '../src/move-plan.js';
 
 const PROJECT = '6ad7a5fe455ae390791ca9ef';
@@ -861,15 +862,18 @@ test('acceptTrackedChanges with expected refuses a change whose text moved', asy
   assert.equal(state.posts.length, 0);
 });
 
-test('every registered tool is documented in SKILL.md and docs/MCP.md', async () => {
-  const h = await connect(async () => fakeClient());
-  const { tools } = await h.client.listTools();
-  await h.close();
+test('standard and guarded tools are documented in SKILL.md and docs/MCP.md', async t => {
   const root = join(import.meta.dirname, '..');
-  for (const doc of ['SKILL.md', 'docs/MCP.md']) {
-    const text = readFileSync(join(root, doc), 'utf-8');
-    const missing = tools.map((tool) => tool.name).filter((name) => !text.includes(`\`${name}\``));
-    assert.deepEqual(missing, [], `${doc} does not mention: ${missing.join(', ')}`);
+  for (const guarded of [false, true]) {
+    const h = await connect(async () => fakeClient(), { guarded });
+    t.after(h.close);
+    const { tools } = await h.client.listTools();
+    assert.equal(tools.length, guarded ? 3 : 27);
+    for (const doc of ['SKILL.md', 'docs/MCP.md']) {
+      const text = readFileSync(join(root, doc), 'utf-8');
+      const missing = tools.map(tool => tool.name).filter(name => !text.includes('`' + name + '`'));
+      assert.deepEqual(missing, [], `${doc} does not mention: ${missing.join(', ')}`);
+    }
   }
 });
 
@@ -1117,5 +1121,77 @@ test('guarded MCP stops on stale preview, ambiguous match, conflict or failed re
     await h.call('read_doc', doc);
     assert.ok((await h.call('edit_doc', edit)).isError, kind);
     assert.equal(fake.writes.length, ['conflict', 'mismatch', 'concurrent'].includes(kind) ? 1 : 0);
+  }
+});
+
+test('guarded previews include both long line endings and quote invisible text and fences', async t => {
+  for (const tool of ['suggest_edit', 'edit_doc']) {
+    const fake = guardedClient();
+    const plan = fake.planDocEdit;
+    const prefix = 'x'.repeat(300) + '```\u200b';
+    const diff = renderDocEditDiff('main.tex', `${prefix}before\n`, `${prefix}after\n`);
+    fake.planDocEdit = async (...args) => ({ ...await plan(...args), diff });
+    const h = await connect(async () => fake, { env: guardedEnv, answer: { action: 'decline' } });
+    t.after(h.close);
+    await h.call('read_doc', doc);
+    await h.call(tool, edit);
+    assert.equal(h.dialogs.length, 1);
+    const { message } = h.dialogs[0];
+    assert.ok(message.includes('````diff'));
+    assert.ok(message.includes(`-${revealInvisible(prefix)}before`));
+    assert.ok(message.includes(`+${revealInvisible(prefix)}after`));
+    assert.doesNotMatch(message, /not shown/);
+    assert.equal(fake.writes.length, 0);
+  }
+});
+
+test('guarded previews reject missing or oversized diffs before asking or writing', async t => {
+  for (const diff of ['', 'x'.repeat(16001), 'x\n'.repeat(60), '+'.padEnd(3000, '\u200b'), '`'.repeat(6000)]) {
+    const fake = guardedClient();
+    const plan = fake.planDocEdit;
+    fake.planDocEdit = async (...args) => ({ ...await plan(...args), diff });
+    const h = await connect(async () => fake, { env: guardedEnv });
+    t.after(h.close);
+    await h.call('read_doc', doc);
+    assert.ok((await h.call('edit_doc', edit)).isError);
+    assert.equal(h.dialogs.length, 0);
+    assert.equal(fake.writes.length, 0);
+  }
+});
+
+test('guarded ambiguity asks for context instead of unsupported selectors', async t => {
+  for (const [content, needle] of [['old old', 'old'], ['ababa', 'aba']]) {
+    const fake = guardedClient();
+    fake.planDocEdit = async () => {
+      planSearchReplace(content, needle, 'new');
+      throw new Error('Expected ambiguous match');
+    };
+    const h = await connect(async () => fake, { env: guardedEnv });
+    t.after(h.close);
+    await h.call('read_doc', doc);
+    const result = await h.call('suggest_edit', { ...edit, old_text: needle });
+    assert.ok(result.isError);
+    assert.match(result.text[0], /line 1:1/);
+    assert.match(result.text[0], /unique/);
+    assert.doesNotMatch(result.text[0], /occurrence|replace_?all/i);
+    assert.throws(() => planSearchReplace(content, needle, 'new'), /pass occurrence, or use replaceAll/);
+    assert.equal(h.dialogs.length, 0);
+    assert.equal(fake.writes.length, 0);
+  }
+});
+
+test('guarded partial and empty reads pin the document version, not an editable line range', async t => {
+  for (const start of [1, 99]) {
+    const fake = guardedClient();
+    const read = fake.readDocRange;
+    fake.readDocRange = async (...args) => ({ ...await read(...args), content: start === 1 ? 'Intro' : '' });
+    const h = await connect(async () => fake, { env: guardedEnv });
+    t.after(h.close);
+    const r = await h.call('read_doc', { ...doc, start_line: start, end_line: start });
+    assert.equal(r.json.version, 7);
+    assert.ok(!r.json.content.includes('old'));
+    assert.equal((await h.call('edit_doc', edit)).json.verified, true);
+    assert.match(h.dialogs[0].message, /-old line\n\+new line/);
+    assert.equal(fake.writes.length, 1);
   }
 });

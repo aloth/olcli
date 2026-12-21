@@ -4,7 +4,7 @@
  * in-memory client with a fake OverleafClient.
  *
  * Tools that change an Overleaf project ask the user before writing, through
- * MCP elicitation, unless OLCLI_MCP_UNCONFIRMED_WRITES opts out. The reason
+ * MCP elicitation. Only the standard mode allows opting out. The reason
  * and the dialog text live in `mcp-confirm.ts`.
  */
 
@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 import AdmZip from 'adm-zip';
 
 import type { DocEditInput, OverleafClient, ProjectComment } from './client.js';
-import { OtEditConflictError, OtUnsupportedFormatError, isEditableTextBuffer, normalizeLineEndings } from './ot-edit.js';
+import { AmbiguousMatchError, OtEditConflictError, OtUnsupportedFormatError, isEditableTextBuffer, normalizeLineEndings } from './ot-edit.js';
 import { resolveRemotePath, resolveWithin, normalizeRemotePath } from './paths.js';
 import { planProjectRenames } from './rename-plan.js';
 import { scanLocalFiles } from './scan.js';
@@ -29,12 +29,12 @@ import {
   CONFIRM_SCHEMA,
   CONFIRMATION_TIMEOUT_MS,
   MAX_DIFF_BYTES,
-  MAX_DIFF_LINES,
   UNCONFIRMED_WRITES_ENV,
   countOf,
   dialogMessage,
   diffBlock,
   diffBlocks,
+  guardedDiffBlock,
   formatBytes,
   formatChangeList,
   inlineText,
@@ -372,7 +372,12 @@ export function createOlcliMcpServer(options: OlcliMcpServerOptions): McpServer 
           if (!read || read.version !== expected_version) throw new OtEditConflictError('Read this document and supply its current version');
           const client = await getClient();
           const input = { oldText: normalizeLineEndings(old_text), newText: normalizeLineEndings(new_text) };
-          const plan = await client.planDocEdit(project_id, remote_path, input);
+          const plan = await client.planDocEdit(project_id, remote_path, input).catch((err: unknown) => {
+            if (err instanceof AmbiguousMatchError) {
+              throw new Error(`${err.detail}; include more surrounding text to make old_text unique`);
+            }
+            throw err;
+          });
           if (plan.docId !== read.docId || plan.version !== expected_version) {
             throw new OtEditConflictError('Document changed since read_doc. Nothing written');
           }
@@ -380,7 +385,7 @@ export function createOlcliMcpServer(options: OlcliMcpServerOptions): McpServer 
             throw new Error('Select one unique excerpt smaller than the document');
           }
           if (!plan.changed) throw new Error('No change to apply');
-          if (plan.batchCount !== 1 || plan.diff.length > 16000 || plan.diff.split('\n').length > MAX_DIFF_LINES) {
+          if (plan.batchCount !== 1) {
             throw new Error('Edit too large to preview or send in one batch. Select a smaller excerpt');
           }
           const removed = plan.ops.reduce((n, op) => n + (op.d?.length ?? 0), 0);
@@ -389,7 +394,7 @@ export function createOlcliMcpServer(options: OlcliMcpServerOptions): McpServer 
             `Project: ${project_id}`,
             `Document: ${inlineText(plan.path)} (version ${expected_version})`,
             ...(removed >= 500 ? [`Warning: removing ${removed} characters`] : []),
-            diffBlock(plan.diff),
+            guardedDiffBlock(plan.diff),
           ].join('\n');
           const answer = await askUser(message, extra);
           if (!answer.confirmed) return { applied: false, confirmation: answer.outcome };

@@ -13,7 +13,7 @@
  * elicitation); see mcp-server.ts and mcp-confirm.ts.
  *
  * Start:
- *   npx @aloth/olcli-mcp
+ *   npx -y --package @aloth/olcli olcli-mcp [--guarded]
  *   node dist/mcp.js
  *   npm run mcp          # (from repo root)
  */

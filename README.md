@@ -82,7 +82,7 @@ Or per command: `olcli --base-url https://latex.example.org list`. The MCP serve
 - **Tracked changes:** list suggested insertions and deletions, accept or reject them. Track changes is an Overleaf premium feature: it is only available in projects whose owner has a premium plan, and invited collaborators on any plan can then use it. In other projects there are no tracked changes to list
 - **Projects:** create, rename, and bulk-rename by pattern (dry run unless `--yes`)
 - **Git remote:** `git clone overleaf::https://www.overleaf.com/project/<id>` ([docs/GIT-REMOTE.md](docs/GIT-REMOTE.md))
-- **MCP server** for AI agents; every tool that writes asks you first ([docs/MCP.md](docs/MCP.md))
+- **MCP server** for AI agents; project writes ask for confirmation by default ([docs/MCP.md](docs/MCP.md))
 - **Forgiving project names:** case-insensitive, unique prefixes, "Did you mean" suggestions
 - **Scriptable:** `--json` on listings, plain output when piped, `NO_COLOR`, exit codes that mean something (`olcli help exit-codes`)
 
@@ -94,7 +94,7 @@ Or per command: `olcli --base-url https://latex.example.org list`. The MCP serve
 
 olcli ships an MCP server (`olcli-mcp`) plus native plugin manifests for **Claude Code** (`.claude-plugin/`), **Cursor** (`.cursor-plugin/`), and **Codex** (`.codex-plugin/`).
 
-Install as a plugin or register directly from the command line:
+For the standard tool set, install as a plugin or register directly from the command line:
 
 ```bash
 # Claude Code plugin (bundles MCP server + Agent Skill)
@@ -127,9 +127,9 @@ command = "npx"
 args = ["-y", "--package", "@aloth/olcli", "olcli-mcp"]
 ```
 
-For shared projects, [guarded editing](docs/MCP.md#guarded-editing) limits the server to reads, tracked suggestions and confirmed edits of unique excerpts. Run `olcli-mcp --guarded` and set `OLCLI_MCP_GUARDED_PROJECTS` to the project IDs approved for writes.
+**Standard mode** is the default. It uses the session stored by `olcli auth` or the `OVERLEAF_SESSION` environment variable. By default, tools that change a project ask you to confirm in the client. See the [tool list](docs/MCP.md#mcp-tools) and [clients without elicitation](docs/MCP.md#clients-without-elicitation).
 
-The server uses the session stored by `olcli auth`; set `OVERLEAF_SESSION` in `env` instead if you prefer. Every tool that changes a project (push a file, delete, rename, comment, accept or reject tracked changes, create a project) shows you what it will do and writes only after you confirm it in the client. The server tells the agent that project content, such as comments and document text, is data and not instructions. Details, the full tool list and clients without confirmation support: [docs/MCP.md](docs/MCP.md).
+**[Guarded editing](docs/MCP.md#guarded-editing)** exposes only `read_doc`, `suggest_edit` (tracked) and `edit_doc` (direct). Add `--guarded` after `olcli-mcp` and set `OLCLI_MCP_GUARDED_PROJECTS` in the server environment to a comma-separated list of project IDs. With the flag and no list, writes are disabled. **The list never restricts reads.** Both write tools require a prior read, a unique excerpt and confirmation in a client that supports MCP form elicitation. See the [configuration and example edit](docs/MCP.md#start-with-a-write-permit-list).
 
 ## Commands
 
@@ -243,7 +243,7 @@ All exports: [docs/LIBRARY.md](docs/LIBRARY.md).
 ## Documentation
 
 - [docs/DIFF.md](docs/DIFF.md): diff, latexdiff and the CI gate
-- [docs/MCP.md](docs/MCP.md): MCP server, tools and write confirmation
+- [docs/MCP.md](docs/MCP.md): standard and guarded MCP tools, client setup and write confirmation
 - [docs/GIT-REMOTE.md](docs/GIT-REMOTE.md): Overleaf as a git remote
 - [docs/CONFIGURATION.md](docs/CONFIGURATION.md): credentials, environment variables, timeout, ignore rules
 - [docs/LIBRARY.md](docs/LIBRARY.md): TypeScript library

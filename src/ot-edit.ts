@@ -369,6 +369,13 @@ export interface SearchReplacePlan {
   locations: TextLocation[];
 }
 
+/** Preserve the standard selector advice while allowing restricted callers to omit it. */
+export class AmbiguousMatchError extends Error {
+  constructor(readonly detail: string) {
+    super(`${detail}; provide more context, pass occurrence, or use replaceAll`);
+  }
+}
+
 /**
  * Plan a surgical find-and-replace over `content`, returning exact ShareJS ops.
  *
@@ -425,7 +432,7 @@ export function planSearchReplace(
       })
       .join(', ');
     const extra = matches.length > 10 ? ` (+${matches.length - 10} more)` : '';
-    throw new Error(`Target text matched ${matches.length} times (${locs}${extra}); provide more context, pass occurrence, or use replaceAll`);
+    throw new AmbiguousMatchError(`Target text matched ${matches.length} times (${locs}${extra})`);
   } else {
     // Also detect overlapping occurrences (e.g. "A & A" inside "A & A & A") in unique-match mode.
     const overlapping: number[] = [matches[0]];
@@ -445,7 +452,7 @@ export function planSearchReplace(
         })
         .join(', ');
       const extra = overlapping.length > 10 ? ' (+more)' : '';
-      throw new Error(`Target text has overlapping matches (${locs}${extra}); provide more context, pass occurrence, or use replaceAll`);
+      throw new AmbiguousMatchError(`Target text has overlapping matches (${locs}${extra})`);
     }
     selected = matches;
   }
