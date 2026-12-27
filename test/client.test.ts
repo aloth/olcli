@@ -873,3 +873,37 @@ test('getFolderTreeFromSocket and getProjectInfo fall back to legacy Socket.IO 0
     await new Promise(resolve => server.close(resolve));
   }
 });
+
+test('listProjects leaves out archived and trashed projects unless asked', async () => {
+  const blob = JSON.stringify({
+    totalSize: 3,
+    projects: [
+      { id: 'a'.repeat(24), name: 'Active', lastUpdated: '2026-12-01T00:00:00.000Z', archived: false, trashed: false },
+      { id: 'b'.repeat(24), name: 'Archived', lastUpdated: '2026-11-01T00:00:00.000Z', archived: true, trashed: false },
+      { id: 'c'.repeat(24), name: 'Trashed', lastUpdated: '2026-10-01T00:00:00.000Z', archived: false, trashed: true }
+    ]
+  });
+  const html = `<html><head><meta name="ol-prefetchedProjectsBlob" content="${blob.replace(/"/g, '&quot;')}"></head></html>`;
+  const server = createServer((_req: IncomingMessage, res: ServerResponse) => {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end(html);
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  assert(address && typeof address === 'object');
+
+  try {
+    const client = new OverleafClient({ cookies: {}, csrf: 'csrf-token', baseUrl: `http://127.0.0.1:${address.port}` });
+    const names = async (options?: Parameters<OverleafClient['listProjects']>[0]) =>
+      (await client.listProjects(options)).map(p => p.name);
+
+    assert.deepEqual(await names(), ['Active']);
+    assert.deepEqual(await names({ includeArchived: true }), ['Active', 'Archived']);
+    assert.deepEqual(await names({ includeTrashed: true }), ['Active', 'Trashed']);
+    assert.deepEqual(await names({ includeArchived: true, includeTrashed: true }), ['Active', 'Archived', 'Trashed']);
+  } finally {
+    await new Promise<void>((resolve, reject) => {
+      server.close(error => error ? reject(error) : resolve());
+    });
+  }
+});

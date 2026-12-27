@@ -17,7 +17,7 @@ import { OverleafClient } from '@aloth/olcli';
 const client = await OverleafClient.fromSessionCookie(cookie);
 
 const created = await client.createProject('My Paper');
-const projects = await client.listProjects();
+const projects = await client.listProjects(); // { includeArchived, includeTrashed } to add those
 const info = await client.getProjectInfo(projectId);
 const zipBuf = await client.downloadProject(projectId);
 const pdfBuf = await client.downloadPdf(projectId);
@@ -40,7 +40,7 @@ From 1.0 these exports are covered by semver, see [STABILITY.md](STABILITY.md); 
 import {
   OverleafClient,
   // Types
-  Project, ProjectInfo, ProjectTemplate, CreateProjectOptions, CreatedProject,
+  Project, ListProjectsOptions, ProjectInfo, ProjectTemplate, CreateProjectOptions, CreatedProject,
   ProjectHistoryUpdate, ProjectHistoryOperation, ListHistoryOptions,
   FolderEntry, DocEntry, FileEntry,
   CommentMessage, ProjectComment, CommentContext, CommentStatus,

@@ -353,7 +353,7 @@ footer a{color:var(--muted);text-decoration:none}
     <div class="usecase-card">
       <h3>💾 Backup all projects</h3>
       <p>Archive every project by ID so duplicate or spaced names stay separate.</p>
-      <code>mkdir -p backups<br>olcli list --json | jq -r '.[].id' | while IFS= read -r id; do<br>&nbsp;&nbsp;olcli zip "$id" -o "backups/${id}.zip"<br>done</code>
+      <code>mkdir -p backups<br>olcli list --json --include-archived --include-trashed | jq -r '.[].id' | while IFS= read -r id; do<br>&nbsp;&nbsp;olcli zip "$id" -o "backups/${id}.zip"<br>done</code>
     </div>
   </div>
 </section>

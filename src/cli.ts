@@ -803,12 +803,17 @@ program
   .description('List all projects')
   .option('--json', 'Output as JSON')
   .option('-n, --limit <n>', 'Limit number of results', parseInt)
+  .option('--include-archived', 'Also list archived projects')
+  .option('--include-trashed', 'Also list projects in the trash')
   .option('--cookie <session>', 'Session cookie override')
   .action(async (options) => {
     const spinner = ora('Fetching projects...').start();
     try {
       const client = await getClient(options.cookie);
-      let projects = await client.listProjects();
+      let projects = await client.listProjects({
+        includeArchived: options.includeArchived,
+        includeTrashed: options.includeTrashed
+      });
 
       if (options.limit) {
         projects = projects.slice(0, options.limit);
@@ -829,7 +834,8 @@ program
       console.log(chalk.bold(`Found ${projects.length} project(s):\n`));
       for (const p of projects) {
         const date = new Date(p.lastUpdated).toLocaleDateString();
-        console.log(`  ${chalk.cyan(p.id)} - ${chalk.bold(p.name)}`);
+        const state = p.archived ? ' (archived)' : p.trashed ? ' (trashed)' : '';
+        console.log(`  ${chalk.cyan(p.id)} - ${chalk.bold(p.name)}${chalk.dim(state)}`);
         console.log(`    ${chalk.dim(`Last updated: ${date}`)}`);
       }
     } catch (error: any) {

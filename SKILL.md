@@ -306,7 +306,7 @@ zip arxiv.zip *.tex main.bbl figures/*.pdf
 | `olcli auth --browser` | Sign in through a browser window, keep only the session cookie |
 | `olcli auth status` | Instance, account, credential source; exits 4 when not signed in |
 | `olcli logout` | Clear the global config and the local `.olauth` |
-| `olcli list` | List all projects |
+| `olcli list` | List all projects (`--include-archived`, `--include-trashed` to add those) |
 | `olcli project create <name>` | Create a blank or example project |
 | `olcli info [project]` | Show project details |
 | `olcli pull [project] [dir]` | Download project files |

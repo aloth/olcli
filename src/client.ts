@@ -121,6 +121,13 @@ export interface Project {
   trashed?: boolean;
 }
 
+export interface ListProjectsOptions {
+  /** Include projects the account has archived. */
+  includeArchived?: boolean;
+  /** Include projects the account has moved to the trash. */
+  includeTrashed?: boolean;
+}
+
 export interface ProjectInfo {
   _id: string;
   name: string;
@@ -1190,9 +1197,11 @@ export class OverleafClient {
   }
 
   /**
-   * Get all projects (not archived, not trashed)
+   * Get the account's projects. Archived and trashed projects are left out
+   * unless `includeArchived` or `includeTrashed` asks for them; each project
+   * carries `archived` and `trashed` so callers can tell them apart.
    */
-  async listProjects(): Promise<Project[]> {
+  async listProjects(options: ListProjectsOptions = {}): Promise<Project[]> {
     const response = await this.httpRequest(this.projectUrl(), {
       headers: this.getHeaders(),
       expect: 'text'
@@ -1256,9 +1265,9 @@ export class OverleafClient {
       }
     }
 
-    // Filter out archived and trashed
     return projectsData
-      .filter((p: any) => !p.archived && !p.trashed)
+      .filter((p: any) =>
+        (options.includeArchived || !p.archived) && (options.includeTrashed || !p.trashed))
       .map((p: any) => ({
         id: p.id || p._id,
         name: p.name,
