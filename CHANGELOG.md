@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Archived and trashed projects in `olcli list` (`--include-archived`, `--include-trashed`; `listProjects({ includeArchived, includeTrashed })`)** - the listing always left these out, so a backup loop over `olcli list --json` silently skipped every project the account had archived or trashed. They stay hidden by default; the human output marks them `(archived)` or `(trashed)`, and the JSON already carries the `archived` and `trashed` fields. The README backup example now includes them
+
 ## [1.4.0] - 2026-12-21
 
 ### Added

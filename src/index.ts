@@ -18,6 +18,7 @@ export {
   OverleafClient,
   // Interfaces
   type Project,
+  type ListProjectsOptions,
   type ProjectInfo,
   type ProjectTemplate,
   type CreateProjectOptions,

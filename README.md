@@ -140,7 +140,7 @@ Inside a pulled directory (it contains `.olcli.json`), the project argument can 
 | `olcli auth` | Sign in: `--browser`, `--cookie`, or `--email` |
 | `olcli auth status` | Instance, account, credential source; exits 4 when not signed in |
 | `olcli logout` | Clear stored credentials |
-| `olcli list` | List projects (`--json`, `-n`) |
+| `olcli list` | List projects (`--json`, `-n`, `--include-archived`, `--include-trashed`) |
 | `olcli info [project]` | Project details and file list |
 | `olcli project create <name>` | Create a blank or example project (`--template`) |
 | `olcli project rename <new> [project]` | Rename the project itself |
@@ -200,9 +200,10 @@ olcli comments list --status open --context 2
 olcli output bbl -o main.bbl
 olcli zip -o arxiv-submission.zip
 
-# Back up every project by ID so projects with the same name get separate archives
+# Back up every project by ID so projects with the same name get separate archives,
+# including the ones you archived or moved to the trash
 mkdir -p backups
-olcli list --json | jq -r '.[].id' | while IFS= read -r id; do
+olcli list --json --include-archived --include-trashed | jq -r '.[].id' | while IFS= read -r id; do
   olcli zip "$id" -o "backups/${id}.zip"
 done
 ```
